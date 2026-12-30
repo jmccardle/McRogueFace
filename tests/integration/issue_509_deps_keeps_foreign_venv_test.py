@@ -34,7 +34,7 @@ ENV["XDG_DATA_HOME"] = tempfile.mkdtemp()
 
 def tool(*args, cwd):
     out = subprocess.run([str(ENGINE), "-m", "mcrf_project"] + list(args), cwd=str(cwd),
-                         capture_output=True, text=True, timeout=300, env=ENV)
+                         capture_output=True, text=True, env=ENV)
     return out.returncode, out.stdout + out.stderr
 
 

@@ -166,7 +166,7 @@ for open_it in (False, True):
     with open(script, "w") as fh:
         fh.write(CHILD.replace("OPEN", repr(open_it)))
     p = subprocess.run([sys.executable, "--headless", "--screenshot", png, "--exec", script], capture_output=True,
-                       text=True, timeout=60, cwd=tmp, stdin=subprocess.DEVNULL)
+                       text=True, cwd=tmp, stdin=subprocess.DEVNULL)
     check(p.returncode == 0 and os.path.exists(png), f"--screenshot ran (open={open_it}): {p.returncode} {p.stderr[-300:]}")
     want = "KEYS []" if open_it else "KEYS ['X', 'X']"
     check(want in p.stdout, f"the console is {'open' if open_it else 'closed'} in that child: {p.stdout[-200:]!r}")

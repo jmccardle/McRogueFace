@@ -32,7 +32,7 @@ public:
     static int set_grabbed(PyObject* self, PyObject* value, void* closure);
 
     static PyObject* repr(PyObject* obj);
-    static int init(PyMouseObject* self, PyObject* args, PyObject* kwds);
+    static PyObject* create();   // #829: the one instance (the type has no tp_new)
     static PyGetSetDef getsetters[];
 };
 
@@ -46,7 +46,6 @@ namespace mcrfpydef {
         .tp_flags = Py_TPFLAGS_DEFAULT,
         .tp_doc = PyDoc_STR("Mouse state singleton for reading button/position state and controlling cursor visibility"),
         .tp_getset = PyMouse::getsetters,
-        .tp_init = (initproc)PyMouse::init,
-        .tp_new = PyType_GenericNew,
+        .tp_new = nullptr,   // the singleton only (#829); McRFPy_API makes it with PyMouse::create()
     };
 }

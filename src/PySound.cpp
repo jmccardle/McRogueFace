@@ -176,9 +176,15 @@ Py_hash_t PySound::hash(PyObject* obj)
 int PySound::init(PySoundObject* self, PyObject* args, PyObject* kwds)
 {
     // Accept either a string filename or a SoundBuffer object
+    // #829: the writable properties are keywords, applied through their setters.
+    static const char* keywords[] = {"source", "volume", "loop", "pitch", nullptr};
     PyObject* source_obj = nullptr;
+    PyObject* volume_obj = nullptr;
+    PyObject* loop_obj = nullptr;
+    PyObject* pitch_obj = nullptr;
 
-    if (!PyArg_ParseTuple(args, "O", &source_obj)) {
+    if (!PyArg_ParseTupleAndKeywords(args, kwds, "O|$OOO", const_cast<char**>(keywords),
+                                     &source_obj, &volume_obj, &loop_obj, &pitch_obj)) {
         return -1;
     }
 
@@ -212,6 +218,9 @@ int PySound::init(PySoundObject* self, PyObject* args, PyObject* kwds)
         return -1;
     }
 
+    if (volume_obj && set_volume(self, volume_obj, nullptr) < 0) return -1;
+    if (loop_obj && set_loop(self, loop_obj, nullptr) < 0) return -1;
+    if (pitch_obj && set_pitch(self, pitch_obj, nullptr) < 0) return -1;
     return 0;
 }
 

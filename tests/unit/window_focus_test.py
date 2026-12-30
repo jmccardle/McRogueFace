@@ -157,7 +157,7 @@ def run_child(src, windowed=False):
         with open(path, "w") as f:
             f.write(src)
         return subprocess.run([sys.executable] + ([] if windowed else ["--headless"]) + ["--exec", path], capture_output=True,
-                              text=True, timeout=120, stdin=subprocess.DEVNULL)
+                              text=True, stdin=subprocess.DEVNULL)
 
 
 r = run_child(CHILD_IN_FRAME)

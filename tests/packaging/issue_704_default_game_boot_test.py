@@ -59,7 +59,7 @@ def boot(pkg, source):
     else:
         game.write_text(source)
     try:
-        smoke.boot_default_desktop("boot704", ["./mcrogueface"], pkg, dict(os.environ), timeout=120)
+        smoke.boot_default_desktop("boot704", ["./mcrogueface"], pkg, dict(os.environ), timeout=None)
     except SystemExit as e:
         return str(e)
     return None
@@ -72,7 +72,7 @@ with tempfile.TemporaryDirectory() as tmp:
     out = Path(tmp) / "out"
     r = subprocess.run([str(ENGINE), "-m", "mcrf_project", "package-engine",
                         "--version", "0.0.0-test", "--out", str(out)],
-                       capture_output=True, text=True, timeout=170)
+                       capture_output=True, text=True)
     if r.returncode != 0:
         fail("package-engine failed:\n" + r.stdout + r.stderr)
     with tarfile.open(out / "McRogueFace-0.0.0-test-Linux.tar.gz") as tf:
@@ -87,7 +87,7 @@ with tempfile.TemporaryDirectory() as tmp:
     if shipped.read_bytes() != (ROOT / "src" / "scripts" / "game.py").read_bytes():
         fail("the package's scripts/game.py is not src/scripts/game.py")
     try:
-        smoke.boot_default_desktop("boot704", ["./mcrogueface"], pkg, dict(os.environ), timeout=120)
+        smoke.boot_default_desktop("boot704", ["./mcrogueface"], pkg, dict(os.environ), timeout=None)
     except SystemExit as e:
         fail("the package's unmodified default game.py does not boot:\n%s" % e)
     print("ok: the package's own default game.py boots")
@@ -125,7 +125,7 @@ with tempfile.TemporaryDirectory() as tmp:
     def cookbook_gate():
         """The gate's cookbook check on this package; the failure message, or None."""
         try:
-            smoke.check_cookbook("boot704", ["./mcrogueface"], pkg, dict(os.environ), timeout=160)
+            smoke.check_cookbook("boot704", ["./mcrogueface"], pkg, dict(os.environ), timeout=None)
         except SystemExit as e:
             return str(e)
         return None

@@ -57,12 +57,9 @@ with tempfile.TemporaryDirectory() as tmp:
 
     t = threading.Thread(target=holder)
     t.start()
-    deadline = time.monotonic() + 30
-    while t.is_alive() and time.monotonic() < deadline:
+    while t.is_alive():
         mcrfpy.step(0.016)
         time.sleep(0.001)
-    t.join(5)
-    assert not t.is_alive(), "the lock holder never finished"
     assert "error" not in result, f"the lock holder raised {result['error']}"
     assert result["saved"] is True
     assert read(result["path"]) == on_main, "a lock holder's screenshot differs from the main thread's"
@@ -73,7 +70,7 @@ with tempfile.TemporaryDirectory() as tmp:
 
     s = threading.Thread(target=stranger)
     s.start()
-    s.join(30)
+    s.join()
     assert "mcrfpy.lock()" in result.get("stranger", ""), f"unlocked thread: {result.get('stranger')!r}"
 
     # A lock holder's scene transition: its snapshots are drawn on the main thread too.
@@ -86,11 +83,9 @@ with tempfile.TemporaryDirectory() as tmp:
 
     t = threading.Thread(target=transition)
     t.start()
-    deadline = time.monotonic() + 30
-    while t.is_alive() and time.monotonic() < deadline:
+    while t.is_alive():
         mcrfpy.step(0.016)
         time.sleep(0.001)
-    t.join(5)
     assert "transition_error" not in result, result["transition_error"]
     for _ in range(60):
         mcrfpy.step(0.016)

@@ -195,6 +195,12 @@ mcrf::FloatRect UILine::drawnBounds() const {
     return boundsOfLocalPoints(q, 4);
 }
 
+mcrf::FloatRect UILine::boundsUnder(const mcrf::render::Affine2D& m) const {
+    mcrf::Vector2f q[4];
+    localQuad(q);
+    return boxOfPoints(m, q, 4);
+}
+
 void UILine::move(float dx, float dy) {
     start_pos.x += dx;
     start_pos.y += dy;

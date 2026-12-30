@@ -116,10 +116,15 @@ namespace mcrfpydef {
         .tp_hash = PySound::hash,
         .tp_flags = Py_TPFLAGS_DEFAULT,
         .tp_doc = PyDoc_STR(
-            "Sound(source)\n\n"
+            "Sound(source, *, volume: float = 100.0, loop: bool = False, pitch: float = 1.0)\n\n"
             "Sound effect object for short audio clips.\n\n"
             "Args:\n"
             "    source: Filename string or SoundBuffer object.\n\n"
+            "Keyword Args:\n"
+            "    volume (float): Initial volume 0-100.\n"
+            "    loop (bool): Whether to loop.\n"
+            "    pitch (float): Playback pitch, 0.01 to 100 (1.0 = normal).\n\n"
+            "Each keyword is applied through its property's setter, so a bad value raises as assigning it does.\n\n"
             "Properties:\n"
             "    volume (float): Volume 0-100.\n"
             "    loop (bool): Whether to loop.\n"

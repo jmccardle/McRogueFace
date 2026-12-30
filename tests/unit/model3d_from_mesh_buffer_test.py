@@ -118,6 +118,18 @@ raises(ValueError, lambda: M.from_mesh(PV, PF, normals=b""), "normals", "0")
 raises(ValueError, lambda: M.from_mesh(PV, PF, normals=array.array("f"), smooth=True), "normals")
 raises(ValueError, lambda: M.from_mesh(PV, PF, normals=[], smooth=True), "normals")
 
+# Empty vertices, faces and normals buffers are what empty lists are (#740: no memcpy from null).
+def outcome(*args, **kw):
+    try:
+        return M.from_mesh(*args, **kw).vertex_count
+    except Exception as e:
+        return type(e).__name__, str(e)
+NOF, NOI = array.array("f"), array.array("I")
+check(outcome(NOF, NOI) == outcome([], []), "empty vertices and faces buffers: %r" % (outcome(NOF, NOI),))
+check(outcome(NOF, PF) == outcome([], PF), "an empty vertices buffer with faces: %r" % (outcome(NOF, PF),))
+check(outcome(PV, NOI) == outcome(PV, []), "an empty faces buffer: %r" % (outcome(PV, NOI),))
+check(outcome(NOF, NOI, normals=NOF) == outcome([], [], normals=[]), "all three empty: %r" % (outcome(NOF, NOI, normals=NOF),))
+
 # The real cause of a buffer failure is reported, not a blanket "C-contiguous".
 rel = memoryview(array.array("f", flat(PV)))
 rel.release()

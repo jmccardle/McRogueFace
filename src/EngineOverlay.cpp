@@ -39,6 +39,9 @@ void EngineOverlay::add(const std::shared_ptr<UIDrawable>& d)
     root_->children_z.added(d->z_index, was_empty);
     root_->children_need_sort = true;
     markHoverDirty();
+    // #749: the window may have shrunk while it was away (a hidden developer tool is out of
+    // the overlay): a Panel re-fits on arrival as on every resize of the root.
+    d->containerResized();
 }
 
 void EngineOverlay::remove(const std::shared_ptr<UIDrawable>& d)

@@ -455,11 +455,13 @@ prints it): master says `X.Y.Z-dev` between releases, and nothing reads git tags
 emsdk / wine / `.venv-wasmtest` / a **clean** `SITE_DIR`) -> header to VERSION -> suite +
 `check-snippets` -> docs, manifest (`commit: null` for a release), snippet stamps + shots
 -> Linux/Windows/WASM packages, each unpacked and run by `tools/smoke_package.py` -> commit
-"Release X" -> **tag, last** -> site rebuilt pinned to the tag (left uncommitted) -> header
-to NEXT_VERSION, commit. It never pushes or publishes. Before the tag, `git checkout .`
+"Release X" -> **tag, last** -> site rebuilt pinned to the tag (left uncommitted) -> playground (#813:
+`make playground`, `make test-wasm`, `make deploy-playground` into `SITE_DIR`, uncommitted, then the
+deployed files are booted and must report `mcrfpy.__version__ == VERSION`; the page shows that
+version in its header) -> header to NEXT_VERSION, commit. It never pushes or publishes. Before the tag, `git checkout .`
 undoes a failed run; after it, the error says what remains.
 A pre-release (`make release VERSION=0.7.0-preview.1`, or `-rc.1`; never `-dev`) runs the same
-steps except the site, which stays on the last final release, and NEXT_VERSION defaults to the
+steps except the site and playground, which stay on the last final release, and NEXT_VERSION defaults to the
 cycle's own `0.7.0-dev`; its manifest says `commit: null` like a release's.
 
 ### Troubleshooting
@@ -590,7 +592,9 @@ platform cannot honour raises `RuntimeError` with exactly `why()`'s text; headle
 row is False and styles are stored without raising. A row not built yet is False, "not built yet
 (#732)". A new capability is a row in `Capabilities.cpp`'s table and a getter in
 `PyCapabilities.cpp`; `window_style_headless_test.py` holds the report, the attributes and `why()`
-together.
+together. **`mcrfpy.metrics` (#822, `src/PyMetrics.cpp`)** is the same shape for the engine's
+counters: ONE table (`ROWS`) makes its live read-only properties and `get_metrics()`'s dict; a
+new metric is one row (`tests/unit/metrics_properties_test.py` holds the two together).
 
 **Engine value types (#754, #755).** The value, math and input-enum types are engine
 structs in `src/EngineTypes.h`: `mcrf::Vector2f` / `Vector2i` / `Vector2u` (`mcrf::Vector2<T>`),
@@ -871,7 +875,7 @@ The `tests/` directory contains the comprehensive test suite:
 
 ```
 tests/
-├── run_tests.py          # Test runner - executes all tests with timeout
+├── run_tests.py          # Test runner - executes all tests, ends only hangs (hang_watch.py)
 ├── unit/                 # Unit tests for individual components (105+ tests)
 ├── integration/          # Integration tests for system interactions
 ├── regression/           # Bug regression tests (issue_XX_*.py)
@@ -1155,8 +1159,16 @@ coordinates. 3D's raw GL runs in `ctx.runNative(...)`: the device submits first,
 re-establishes all the GL state it relies on (every pass sets its own state; nothing is saved or
 restored, #583). Text is glyph quads on a page (below). A user `Shader` is a device shader in the
 draw's `Pipeline` (below). **Transform stack:** every
-context draw is transformed by `ctx.transform()`; a pass starts its own stack at identity;
-transforms are pushed around leaf geometry only, never around a `render()`.
+context draw is transformed by `ctx.transform()`; a pass starts its own stack at identity.
+Leaf geometry pushes its own placement. `render(offset, ctx)` draws in its parent's space
+(#812): a container whose placement is a pure translation adds it to its children's `offset`
+(no push, so such scenes are byte-identical to before); one with a linear part (rotation,
+scale) pushes `translate(offset) * localToParent()` around its children's `render()` calls
+(`UIDrawable::enterChildSpace`; GridView children at `zoom != 1` are drawn under
+`scale(zoom) * translate(-camera)`). Since a pass starts at identity, a pass that draws
+parent-space content (the Frame's opacity group) carries `ctx.transform()` into it explicitly;
+a box-sized cache pass draws children at identity and its composite carries the placement.
+Children turn with their parent on every path; to keep one upright, it is a sibling.
 
 **Render targets and passes (#755).** Everything drawn offscreen is a `render::Target`
 (`src/render/Texture.h`: an RAII device texture with `render_target`, made on the device thread
@@ -1579,6 +1591,9 @@ timer = mcrfpy.Timer("test", run_test, 100)
   does, save it to `path` (default `screenshot.png`) and exit: 0 if written, 1 if not. No frame
   runs, headless or windowed. A script that raised fails the run first (#581); a script's own
   `sys.exit()` ends the run before the shot.
+- **Never assert elapsed time (#833)**: a test's verdict comes from behaviour, and the runner has no
+  per-test time budget, only a hang detector that does not count time spent waiting for a CPU. No
+  `timeout=` on child processes, no sleep before an assertion: `tests/README.md`, "Time".
 - **Use automation API**: `automation.screenshot()`, `automation.click()` for visual testing
 - **Exit properly**: Always call `sys.exit(0)` for PASS or `sys.exit(1)` for FAIL
 - **Headless mode**: Use `--headless --exec` for CI/automated testing
@@ -1697,6 +1712,8 @@ frame.on_enter = on_enter  # Also: on_exit, on_move
 # Origin (#692): parent = pos + R(rotation)·S·(local - origin), S = a Sprite's scale (else 1).
 # origin is the anchor (0.6's convention): pos places it, rotation and scale turn and grow
 # about it. In local unscaled units (Sprite: texture pixels); (0, 0): pos is the top-left.
+# A drawable's placement applies to its children (#812): a turned Frame turns them, a Grid's
+# zoom scales them. To keep one upright, make it a sibling placed with container.to_global(p).
 ```
 
 ## Development Best Practices

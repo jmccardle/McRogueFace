@@ -16,7 +16,7 @@ is recorded instead of printed, the frame stops, and:
 Outside a frame (a callback fired from the script's own top level) it is printed and the
 exit status becomes 1 where the engine decides it (the windowed loop stops).
 
-Each scenario runs in a child engine; the timeout is only a hang detector. A child's stderr
+Each scenario runs in a child engine; a hang is the test runner's to catch. A child's stderr
 is shown only on failure: the runner treats a traceback in this test's output as a failure.
 """
 import os
@@ -25,7 +25,6 @@ import subprocess
 import sys
 import tempfile
 
-DETECTOR_TIMEOUT = 300
 failures = []
 
 
@@ -246,12 +245,7 @@ def run(label, name, args, expect_rc, out_has=(), out_lacks=(), err_has=(), err_
         path = os.path.join(tmp, "child.py")
         with open(path, "w") as fh:
             fh.write(prefix + SCRIPTS[name])
-        try:
-            r = subprocess.run([sys.executable] + args(path), capture_output=True, text=True,
-                               timeout=DETECTOR_TIMEOUT, stdin=subprocess.DEVNULL)
-        except subprocess.TimeoutExpired:
-            check(False, "%s: hung" % label)
-            return
+        r = subprocess.run([sys.executable] + args(path), capture_output=True, text=True, stdin=subprocess.DEVNULL)
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
     detail = "\n--- stdout:\n" + r.stdout[-600:] + "\n--- stderr:\n" + r.stderr[-900:]

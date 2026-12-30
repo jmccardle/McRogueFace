@@ -39,8 +39,7 @@ PROBE = ("import sys, json; f = sys.flags; print(json.dumps({"
 
 
 def run(*args, **kw):
-    return subprocess.run([engine] + list(args), capture_output=True, text=True,
-                          timeout=60, cwd=cwd, env=kw.get("env", env))
+    return subprocess.run([engine] + list(args), capture_output=True, text=True, cwd=cwd, env=kw.get("env", env))
 
 
 def probe(*flags):

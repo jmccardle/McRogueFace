@@ -30,7 +30,9 @@ mcrf::Vector2f UIScrollView::contentSize() const
     mcrf::Vector2f ext{0.f, 0.f};
     for (const auto& c : *children) {
         if (!c || !c->visible) continue;
-        const mcrf::FloatRect b = c->layoutBounds();
+        // What is drawn (#812): a turned child, or one with an origin, extends where it is drawn,
+        // which is also where scrollTo() looks for it.
+        const mcrf::FloatRect b = c->drawnBounds();
         ext.x = std::max(ext.x, b.left + b.width);
         ext.y = std::max(ext.y, b.top + b.height);
     }
@@ -76,14 +78,10 @@ void UIScrollView::setScroll(mcrf::Vector2f s)
 bool UIScrollView::scrollTo(const UIDrawable& d)
 {
     if (&d == this || !W::isWithin(d, *this)) return false;
-    // d's box in this view's children space (unrotated: the widgets do not rotate).
-    mcrf::FloatRect r = d.layoutBounds();
-    for (auto p = d.getParent(); p && p.get() != this; p = p->getParent()) {
-        mcrf::Vector2f off = p->position;
-        if (isFrameKind(p->derived_type())) off += static_cast<UIFrame*>(p.get())->childrenOffset();
-        r.left += off.x;
-        r.top += off.y;
-    }
+    // d's drawn box in this view's children space (its content, unscrolled), through every
+    // placement between them (#812): an ancestor's rotation and origin, a nested ScrollView's
+    // scroll, a Grid's camera, and d's own turn. The view's own placement is outside that space.
+    const mcrf::FloatRect r = d.boundsUnder(d.localToAncestorAffine(this));
     const Layout l = layoutNow();
     mcrf::Vector2f s = scroll();
     auto axis = [](float lo, float size, float view, float cur) {
@@ -359,7 +357,8 @@ PyGetSetDef UIScrollView::getsetters[] = {
     {"max_scroll", get_max_scroll, nullptr,
      MCRF_PROPERTY(max_scroll, "The largest scroll (Vector, read-only): content_size less the viewport."), nullptr},
     {"content_size", get_content_size, nullptr,
-     MCRF_PROPERTY(content_size, "The visible children's extent from the origin (Vector, read-only)."), nullptr},
+     MCRF_PROPERTY(content_size, "The visible children's extent from the origin (Vector, read-only): the far edges of their bounds, "
+                                 "rotation and origin included."), nullptr},
     {"viewport_size", get_viewport_size, nullptr,
      MCRF_PROPERTY(viewport_size, "The size the content is seen through (Vector, read-only): the box less any "
                                   "shown scrollbar."),
@@ -377,7 +376,8 @@ PyMethodDef UIScrollView::methods[] = {
     {"scroll_to", (PyCFunction)py_scroll_to, METH_O,
      MCRF_METHOD(ScrollView, scroll_to,
          MCRF_SIG("(drawable: Drawable)", "None"),
-         MCRF_DESC("Scroll the least that shows the drawable (whole, if it fits)."),
+         MCRF_DESC("Scroll the least that shows the drawable (whole, if it fits): its drawn box, through every turned or "
+                   "offset ancestor between it and this view (#812)."),
          MCRF_ARGS_START
          MCRF_ARG("drawable", "A drawable inside this ScrollView (a child or deeper)")
          MCRF_RAISES("ValueError", "The drawable is not inside this ScrollView")

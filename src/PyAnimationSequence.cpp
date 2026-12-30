@@ -40,14 +40,29 @@ static PyObject* engine_animate(PyObject* target)
     return nullptr;
 }
 
-// A (target, property, value, duration[, easing]) step, built by the target's animate().
+// A (target, property, value, duration[, easing][, {"hold": seconds}]) step, built by the
+// target's animate(). The trailing dict is keywords for animate(); only hold (#806) is taken.
 static bool parse_animate_step(PyObject* spec, AnimationSequence::Step& out)
 {
-    const Py_ssize_t n = PyTuple_GET_SIZE(spec);
+    Py_ssize_t n = PyTuple_GET_SIZE(spec);
+    PyObject* kw = nullptr;
+    if (n >= 1 && PyDict_Check(PyTuple_GET_ITEM(spec, n - 1))) {
+        kw = PyTuple_GET_ITEM(spec, n - 1);
+        PyObject *key, *value;
+        Py_ssize_t pos = 0;
+        while (PyDict_Next(kw, &pos, &key, &value)) {
+            if (!PyUnicode_Check(key) || PyUnicode_CompareWithASCIIString(key, "hold") != 0) {
+                PyErr_Format(PyExc_TypeError,
+                    "an animation step's keywords take only 'hold', not %R", key);
+                return false;
+            }
+        }
+        --n;
+    }
     if (n != 4 && n != 5) {
         PyErr_Format(PyExc_TypeError,
-            "an animation step is (target, property, value, duration[, easing]), "
-            "a tuple of 4 or 5 items, not %zd", n);
+            "an animation step is (target, property, value, duration[, easing][, {'hold': seconds}]), "
+            "with 4 or 5 items before the keywords, not %zd", n);
         return false;
     }
     PyObject* target = PyTuple_GET_ITEM(spec, 0);
@@ -59,9 +74,11 @@ static bool parse_animate_step(PyObject* spec, AnimationSequence::Step& out)
                 "(a drawable, Entity or Entity3D), not %s", Py_TYPE(target)->tp_name);
         return false;
     }
+    mcrf::PyRef positional(PyTuple_GetSlice(spec, 0, n));
+    if (!positional) return false;
     mcrf::AnimationCapture capture;
     mcrf::animation_capture() = &capture;
-    mcrf::PyRef result(PyObject_Call(method.get(), spec, nullptr));   // (target, property, ...)
+    mcrf::PyRef result(PyObject_Call(method.get(), positional.get(), kw));   // (target, property, ...)
     mcrf::animation_capture() = nullptr;
     if (!result) return false;
     if (!capture.animation) {
@@ -75,6 +92,7 @@ static bool parse_animate_step(PyObject* spec, AnimationSequence::Step& out)
     out.target = capture.target;
     out.property = capture.animation->getTargetProperty();
     out.duration = capture.animation->getDuration();
+    out.holdSet = capture.animation->isHeld();   // #806: its own; else the sequence's
     return true;
 }
 
@@ -149,6 +167,7 @@ int PyAnimationSequence::init(PyAnimationSequenceObject* self, PyObject* args, P
 
     int loop = 0;
     PyObject* callback = Py_None;
+    PyObject* hold_arg = Py_None;
     if (kwds) {
         PyObject *key, *value;
         Py_ssize_t pos = 0;
@@ -160,6 +179,8 @@ int PyAnimationSequence::init(PyAnimationSequenceObject* self, PyObject* args, P
                 if (loop < 0) return -1;
             } else if (strcmp(k, "callback") == 0) {
                 callback = value;
+            } else if (strcmp(k, "hold") == 0) {
+                hold_arg = value;
             } else {
                 PyErr_Format(PyExc_TypeError, "%s() got an unexpected keyword argument '%s'", name, k);
                 return -1;
@@ -170,6 +191,8 @@ int PyAnimationSequence::init(PyAnimationSequenceObject* self, PyObject* args, P
         PyErr_SetString(PyExc_TypeError, "callback must be callable or None");
         return -1;
     }
+    double hold = 0.0;   // #806
+    if (!mcrf::parse_hold(hold_arg, hold)) return -1;
     const Py_ssize_t n = PyTuple_GET_SIZE(args);
     if (n == 0) {
         PyErr_Format(PyExc_ValueError, "%s needs at least one step", name);
@@ -225,6 +248,7 @@ int PyAnimationSequence::init(PyAnimationSequenceObject* self, PyObject* args, P
             }
         }
     }
+    if (hold > 0.0) seq->applyHold(hold);   // #806: steps without their own hold take it
     seq->finalize();
     if (seq->loop && !(seq->cycleDuration() > 0.0)) {
         PyErr_Format(PyExc_ValueError,
@@ -356,6 +380,12 @@ PyObject* PyAnimationSequence::get_duration(PyAnimationSequenceObject* self, voi
     return PyFloat_FromDouble(self->data ? self->data->cycleDuration() : 0.0);
 }
 
+PyObject* PyAnimationSequence::get_hold(PyAnimationSequenceObject* self, void*)
+{
+    if (!self->data || !self->data->holdSet) Py_RETURN_NONE;
+    return PyFloat_FromDouble(self->data->hold);
+}
+
 PyObject* PyAnimationSequence::delay(PyObject*, PyObject* arg)
 {
     double seconds = PyFloat_AsDouble(arg);
@@ -419,6 +449,9 @@ PyGetSetDef PyAnimationSequence::getsetters[] = {
                             "chain or group: its part of the outermost one is running now."), NULL},
     {"loop", (getter)get_loop, NULL,
      MCRF_PROPERTY(loop, "Whether it starts over from the first step when the last ends (bool, read-only)."), NULL},
+    {"hold", (getter)get_hold, NULL,
+     MCRF_PROPERTY(hold, "Pose rate (float | None, read-only): the hold= given to its steps that set none, "
+                         "its own or the one it inherited as a step of a chain or group; None if neither."), NULL},
     {"duration", (getter)get_duration, NULL,
      MCRF_PROPERTY(duration, "Seconds one pass takes: a chain's steps added up, a group's longest (float, read-only)."), NULL},
     {NULL}

@@ -28,11 +28,7 @@ import os
 import subprocess
 
 CHILD = os.path.join(os.path.dirname(os.path.abspath(__file__)), "_terminal_pty_child.py")
-# Failure detectors, scaled like run_tests' own timeout (MCRF_TIMEOUT_MULTIPLIER: 5 under
-# ASan), so that the two cases still fit inside it there as they do here.
-_SCALE = float(os.environ.get("MCRF_TIMEOUT_MULTIPLIER", "1"))
-DEADLINE_MS = int(3000 * _SCALE)  # inside the child: the program must have ended by then
-TIMEOUT_S = 4.5 * _SCALE          # the child engine as a whole; two cases stay under run_tests' 10 s
+DEADLINE_MS = 300_000  # ends a hang of the recipe, never a slow run (tests/README.md)
 PASTE = 100_000
 
 
@@ -44,11 +40,7 @@ def fail(msg):
 def run(case, program, **extra):
     env = dict(os.environ, CASE_PTY=case, PROGRAM_PTY=program,
                DEADLINE_PTY_MS=str(DEADLINE_MS), **extra)
-    try:
-        r = subprocess.run([sys.executable, "--exec", CHILD], capture_output=True, text=True,
-                           timeout=TIMEOUT_S, env=env, cwd=os.getcwd())
-    except subprocess.TimeoutExpired as e:
-        fail(f"{case}: the child engine did not finish in {TIMEOUT_S} s\n{e.stdout}\n{e.stderr}")
+    r = subprocess.run([sys.executable, "--exec", CHILD], capture_output=True, text=True, env=env, cwd=os.getcwd())
     lines = [l for l in r.stdout.splitlines() if l.startswith("RESULT ")]
     if r.returncode != 0 or len(lines) != 1:
         fail(f"{case}: rc={r.returncode}, {len(lines)} RESULT lines\n{r.stdout}\n{r.stderr}")

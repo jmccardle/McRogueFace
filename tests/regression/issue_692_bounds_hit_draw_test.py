@@ -23,7 +23,8 @@ child of an offset Frame}, the scene is drawn (screenshot), then:
 Also (Review B1, N5): w / h / size read and write the unrotated size on a rotated Frame with
 an origin; an aligned child stays put when its parent rotates about an origin; a Sprite's
 bounds are right before its first draw; Viewport3D bounds and clicks (it has no rotation or
-origin); a Caption aligned in a Frame does not move with its origin or rotation.
+origin); an aligned Caption's glyph box is what alignment places, and origin or rotation
+do not move it (#792).
 
 Run with a display.
 """
@@ -314,26 +315,29 @@ for nested in (False, True):
                      ((gx - 3, gy + 5), False), ((gx + 83, gy + 5), False)):
         check(clicked(vhits, pt) == want, f"Viewport3D nested={nested}: click {pt} hit={bool(vhits)}, want {want}")
 
-print("5. #692 item 3: a Caption aligned in a Frame does not move with origin or rotation")
-# Alignment places `pos` from the layout size, so the ink box sits at pos + its own offset
-# (the glyph bearing and baseline): that is a layout question outside this test. What the
-# origin convention guarantees is that origin and rotation never move the aligned pos; origin
-# (the anchor) moves the drawn text by exactly -origin.
+print("5. #692 item 3 / #792 / #820: an aligned Caption's line box sits where alignment says")
+# Alignment places the font's line box (#820: the advance wide, from the line's top to its
+# bottom), baseline shift included, not `pos` and not the ink `bounds`; an origin moves `pos` by
+# +origin so the box stays put (#792), and rotation does not move `pos`.
 clear_scene()
 holder = mcrfpy.Frame(pos=(100, 100), size=(300, 120))
 cap = mcrfpy.Caption(text="Centre me", align=mcrfpy.Alignment.CENTER)
 cap.font_size = 24
 holder.children.append(cap)
 scene.children.append(holder)
+line_top = cap.baseline_y - cap.ascent
+line_h = cap.ascent + cap.descent
+check(abs(cap.x + cap.advance / 2 - 150) < 1e-3 and abs(line_top + line_h / 2 - 60) < 1e-3,
+      f"aligned Caption line box ({cap.x}, {line_top}, {cap.advance}, {line_h}) not centred in the 300x120 holder")
 before = (cap.x, cap.y, tuple(cap.bounds[0]), tuple(cap.bounds[1]))
 cap.origin = (10, 5)
 holder.w = 300   # realigns children
 after = (cap.x, cap.y, tuple(cap.bounds[0]), tuple(cap.bounds[1]))
-want = (before[0], before[1], (before[2][0] - 10, before[2][1] - 5), before[3])
+want = (before[0] + 10, before[1] + 5, before[2], before[3])
 check(after == want, f"aligned Caption with origin (10, 5): {before} -> {after}, want {want}")
 cap.rotation = 45
 holder.w = 300
-check((cap.x, cap.y) == before[:2], f"aligned Caption pos moved when rotated: {before[:2]} -> {(cap.x, cap.y)}")
+check((cap.x, cap.y) == want[:2], f"aligned Caption pos moved when rotated: {want[:2]} -> {(cap.x, cap.y)}")
 
 if failures:
     print(f"FAIL: {len(failures)} failure(s)")

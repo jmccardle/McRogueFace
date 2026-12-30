@@ -17,8 +17,7 @@ with tempfile.TemporaryDirectory() as tmp:
     tmp = Path(tmp).resolve()
     (tmp / "work" / "deep").mkdir(parents=True)
     out = subprocess.run([str(ENGINE), "-m", "mcrf_project", "init", "../elsewhere/my-game"],
-                         cwd=str(tmp / "work" / "deep"), capture_output=True, text=True,
-                         timeout=300, env=ENV)
+                         cwd=str(tmp / "work" / "deep"), capture_output=True, text=True, env=ENV)
     text = out.stdout + out.stderr
     assert out.returncode == 0, text
     m = re.search(r"ready: cd (\S+),", text)

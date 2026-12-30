@@ -167,6 +167,7 @@ TYPE_CLASS = {
     "PyVectorType": "value", "PyColorType": "value",
     "PyAnimationType": "value", "PyAStarPathType": "value",
     "PyDelayType": "value",  # #797: mcrfpy.delay(seconds), immutable
+    "PyMouseType": "value",  # #829: the one singleton, made by PyMouse::create(); no wrapper cache
     "PyVisibilityMaskType": "value", "PyLayerEditType": "value",
     "PyUniformCollectionType": "value", "PyVoxelRegionType": "value",
     "PyBSPNodeType": "value", "PyBSPAdjacencyType": "value",

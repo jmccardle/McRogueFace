@@ -28,8 +28,7 @@ env = dict(os.environ, SDL_AUDIO_DRIVER="dummy")
 
 
 def run(*args):
-    p = subprocess.run([engine, "--headless", *args], capture_output=True, text=True,
-                       timeout=60, env=env, cwd=os.path.dirname(engine))
+    p = subprocess.run([engine, "--headless", *args], capture_output=True, text=True, env=env, cwd=os.path.dirname(engine))
     return p.returncode, p.stdout, p.stderr
 
 

@@ -53,17 +53,13 @@ def rows_of(text):
 # 1. No display: the child measures.
 env = {k: v for k, v in os.environ.items() if k not in ("DISPLAY", "WAYLAND_DISPLAY")}
 env["SDL_AUDIO_DRIVER"] = "dummy"
-try:
-    out = subprocess.run([sys.executable, "-c", MEASURE], capture_output=True, text=True,
-                         timeout=60, env=env, cwd=os.path.dirname(sys.executable))
-except subprocess.TimeoutExpired:
-    out = None
-child = rows_of(out.stdout) if out else []
-check(out is not None and out.returncode == 0,
+out = subprocess.run([sys.executable, "-c", MEASURE], capture_output=True, text=True, env=env, cwd=os.path.dirname(sys.executable))
+child = rows_of(out.stdout)
+check(out.returncode == 0,
       "captions are made and measured with no display (rc=%s)%s"
-      % (out and out.returncode, "" if out is None or out.returncode == 0 else "\n" + out.stderr[-1500:]))
+      % (out.returncode, "" if out.returncode == 0 else "\n" + out.stderr[-1500:]))
 check(len(child) == 7, "the child measured all 7 captions (%d)" % len(child))
-check(out is not None and "Aborted" not in out.stderr and "needs a display" not in out.stderr,
+check("Aborted" not in out.stderr and "needs a display" not in out.stderr,
       "nothing asked for a display")
 
 # 2. With a display: the same numbers, before and after the captions are drawn.

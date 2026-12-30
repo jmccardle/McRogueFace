@@ -2,6 +2,7 @@
 #include "ChildZ.h"
 #include "Common.h"
 #include "Python.h"
+#include "McRFPy_Doc.h"
 #include "structmember.h"
 #include "Resources.h"
 #include <list>
@@ -41,6 +42,11 @@ public:
     bool opacity_group_warned = false;
 
     void render(mcrf::Vector2f, mcrf::render::RenderContext&) override;   // #730: a ScrollView adds its scrollbars
+    // #828: draw the frame and its children in its own local space, (0, 0) to (w, h) unrotated,
+    // into the current pass: render() with pos, origin and rotation (placement in the parent)
+    // taken as zero for the call, so every path (plain, texture, opacity group, a subclass's
+    // render) draws as it would at (0, 0). Sprite(snapshot=) draws with it.
+    void renderLocal(mcrf::render::RenderContext& ctx);
     // #563: the uncached path for opacity < 1 with children; false if the group texture could not be made
     bool renderOpacityGroup(mcrf::Vector2f offset, mcrf::render::RenderContext& ctx,
                             std::uint8_t fill_alpha, std::uint8_t outline_alpha);
@@ -59,8 +65,9 @@ public:
     mcrf::FloatRect localBounds() const override;            // the box (outline not counted)
     bool containsLocal(mcrf::Vector2f local) const override; // the box
     mcrf::FloatRect layoutBounds() const override;            // (pos, size)
-    // #730: children are drawn into a box-sized texture that turns with the frame, or, on the
-    // plain path, at offset + pos, unrotated and unclipped (UIFrame::render).
+    // #812: children live in the frame's local space and turn with it on every path. The
+    // texture path (clip_children with children, cache_subtree, a shader) draws them into a
+    // box-sized texture, so they are clipped to the box; the plain path does not clip.
     bool rendersToTexture() const;
     mcrf::Vector2f localToChildren(mcrf::Vector2f local) const override;
     mcrf::Vector2f childrenToLocal(mcrf::Vector2f c) const override;
@@ -145,7 +152,7 @@ namespace mcrfpydef {
                             "    fill_color (Color): Background fill color. Default: (0, 0, 0, 128)\n"
                             "    outline_color (Color): Border outline color. Default: (255, 255, 255, 255)\n"
                             "    outline (float): Border outline thickness. Default: 0\n"
-                            "    click (callable): Click event handler. Default: None\n"
+                            "    on_click (callable): Click handler, on_click(pos, button, action). Default: None\n"
                             "    children (list): Initial list of child drawable elements. Default: None\n"
                             "    visible (bool): Visibility state. Default: True\n"
                             "    opacity (float): Opacity (0.0-1.0). Default: 1.0\n"
@@ -160,14 +167,15 @@ namespace mcrfpydef {
                             "    align (Alignment): Alignment relative to parent. Default: None (manual positioning)\n"
                             "    margin (float): Margin from parent edge when aligned. Default: 0\n"
                             "    horiz_margin (float): Horizontal margin override. Default: 0 (use margin)\n"
-                            "    vert_margin (float): Vertical margin override. Default: 0 (use margin)\n\n"
+                            "    vert_margin (float): Vertical margin override. Default: 0 (use margin)\n"
+                            MCRF_KWARG_PARENT "\n"
                             "Attributes:\n"
                             "    x, y (float): Position in pixels\n"
                             "    w, h (float): Size in pixels\n"
                             "    pos (Vector): Position as a Vector object\n"
                             "    fill_color, outline_color (Color): Visual appearance\n"
                             "    outline (float): Border thickness\n"
-                            "    click (callable): Click event handler\n"
+                            "    on_click (callable): Click handler\n"
                             "    children (list): Collection of child drawable elements\n"
                             "    visible (bool): Visibility state\n"
                             "    opacity (float): Opacity value\n"

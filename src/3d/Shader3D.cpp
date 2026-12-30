@@ -39,10 +39,6 @@ uniform float u_fog_on;
 uniform float u_unlit;
 // 1.0: PS1 affine (screen-linear) texture mapping. 0.0: perspective-correct.
 uniform float u_affine;
-// Sprite-cell mapping (#582): v_texcoord = u_uv_offset + a_texcoord * u_uv_scale.
-// Identity (0,0)/(1,1) is set at link time and at the start of every Viewport3D pass.
-uniform vec2 u_uv_offset;
-uniform vec2 u_uv_scale;
 
 in vec3 a_position;
 in vec2 a_texcoord;
@@ -50,7 +46,7 @@ in vec3 a_normal;
 in vec4 a_color;
 
 out vec4 v_color;
-out vec2 v_texcoord;   // texture coordinate times v_w
+out vec2 v_texcoord;   // the mesh's texture coordinate (before the cell mapping) times v_w
 out float v_w;         // affine: clip w; otherwise 1
 out float v_fog;
 
@@ -82,7 +78,7 @@ void main() {
     // is how every platform does it (#731). Otherwise weight 1, and the fragment shader uses
     // v_texcoord as it is.
     float uvWeight = u_affine > 0.5 ? clipPos.w : 1.0;
-    v_texcoord = (u_uv_offset + a_texcoord * u_uv_scale) * uvWeight;
+    v_texcoord = a_texcoord * uvWeight;
     v_w = uvWeight;
 
     float depth = -viewPos.z;
@@ -97,6 +93,17 @@ uniform bool u_has_texture;
 // cell inset by half a texel, so neither nearest nor linear filtering reaches a neighbouring
 // cell. Default (0,0,1,1) = whole texture.
 uniform vec4 u_uv_clamp;
+// How a texture coordinate outside 0..1 samples, per axis (#805, a glTF sampler's wrapS/wrapT):
+// 0 clamp (the default, and every draw but a glTF material's), 1 repeat, 2 mirrored repeat.
+// Applied to the mesh's own coordinate, before the cell mapping and u_uv_clamp. Done here, not with GL wrap state, because every engine texture
+// is CLAMP_TO_EDGE and one texture may be drawn with different wraps.
+uniform vec2 u_uv_wrap;
+// Sprite-cell mapping (#582, #742, #811): the wrapped texture coordinate is mapped to
+// u_uv_offset + uv * u_uv_scale, then clamped to u_uv_clamp. Mapped here, after the wrap, so a
+// REPEAT material repeats within its cell rather than across the atlas. Identity (0,0)/(1,1)
+// is set at link time and at the start of every Viewport3D pass.
+uniform vec2 u_uv_offset;
+uniform vec2 u_uv_scale;
 uniform bool u_enable_dither;
 uniform vec3 u_fog_color;
 uniform float u_affine;
@@ -124,6 +131,10 @@ void main() {
     vec4 color;
     if (u_has_texture) {
         vec2 uv = u_affine > 0.5 ? v_texcoord / v_w : v_texcoord;
+        vec2 rep = fract(uv);
+        vec2 mir = 1.0 - abs(mod(uv, 2.0) - 1.0);
+        uv = mix(uv, mix(rep, mir, step(1.5, u_uv_wrap)), step(0.5, u_uv_wrap));
+        uv = u_uv_offset + uv * u_uv_scale;
         vec4 texColor = texture(u_texture, clamp(uv, u_uv_clamp.xy, u_uv_clamp.zw));
         if (texColor.a < 0.5) discard;
         color = texColor * v_color;
@@ -181,7 +192,7 @@ in vec4 a_bone_ids;      // bone indices, as floats
 in vec4 a_bone_weights;
 
 out vec4 v_color;
-out vec2 v_texcoord;   // texture coordinate times v_w
+out vec2 v_texcoord;   // the mesh's texture coordinate (before the cell mapping) times v_w
 out float v_w;         // affine: clip w; otherwise 1
 out float v_fog;
 
@@ -219,7 +230,7 @@ void main() {
     v_color = vec4(a_color.rgb * lighting, a_color.a);
     if (u_tint_on > 0.5) v_color *= u_tint;
 
-    // Affine as in PS1_VERTEX (no sprite-cell mapping here)
+    // Affine as in PS1_VERTEX (the sprite-cell mapping is PS1_FRAGMENT's)
     float uvWeight = u_affine > 0.5 ? clipPos.w : 1.0;
     v_texcoord = a_texcoord * uvWeight;
     v_w = uvWeight;
@@ -339,6 +350,7 @@ bool Shader3D::load(const char* vertexSource, const char* fragmentSource) {
     setUniform("u_uv_offset", vec2(0.0f, 0.0f));
     setUniform("u_uv_scale", vec2(1.0f, 1.0f));
     setUniform("u_uv_clamp", vec4(0.0f, 0.0f, 1.0f, 1.0f));
+    setUniform("u_uv_wrap", vec2(0.0f, 0.0f));
     glUseProgram(static_cast<GLuint>(previous));
     return true;
 #else

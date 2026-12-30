@@ -72,12 +72,9 @@ with tempfile.TemporaryDirectory() as tmp:
 
     for label, args, cwd in (("game mode", ["--headless"], project),
                              ("script mode", ["--headless", os.path.join(scripts, "game.py")], tmp)):
-        try:
-            out = subprocess.run([engine] + args, capture_output=True, text=True, timeout=30,
-                                 env=env, cwd=cwd)
-            text = out.stdout + out.stderr
-        except subprocess.TimeoutExpired:
-            text = ""
+        out = subprocess.run([engine] + args, capture_output=True, text=True,
+                             env=env, cwd=cwd)
+        text = out.stdout + out.stderr
         check("HELPER project helper" in text, "%s: the game imports its own module" % label)
         check("PATH0 " + scripts in text, "%s: sys.path[0] is the game's scripts dir" % label)
         check("NOT SHADOWED" in text,
@@ -90,8 +87,7 @@ with tempfile.TemporaryDirectory() as tmp2:
     probe = os.path.join(tmp2, "probe_exec.py")
     with open(probe, "w") as f:
         f.write("import sys\nprint('PATH01', sys.path[:2])\nsys.exit(0)\n")
-    out = subprocess.run([engine, "--headless", "--exec", probe], capture_output=True, text=True,
-                         timeout=30, env=env, cwd=tmp2)
+    out = subprocess.run([engine, "--headless", "--exec", probe], capture_output=True, text=True, env=env, cwd=tmp2)
     check("PATH01 " + repr([tmp2, engine_scripts]) in out.stdout + out.stderr,
           "--exec: its directory, then the engine's scripts (%r)" % (out.stdout + out.stderr))
 _engine_tmp.cleanup()

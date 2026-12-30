@@ -15,7 +15,6 @@ class MessageLog:
         self.container = mcrfpy.Frame(
             pos=(x, y), size=(width, height),
             fill_color=mcrfpy.Color(20, 20, 30),
-            outline=2.0, outline_color=mcrfpy.Color(80, 80, 100),
             clip_children=True
         )
 

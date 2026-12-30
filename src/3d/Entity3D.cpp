@@ -11,6 +11,8 @@
 #include "PyVector.h"
 #include "PyColor.h"
 #include "PyWrap.h"
+#include "PyTexture.h"
+#include "../Capability.h"
 #include "Animation.h"
 #include "PyAnimation.h"
 #include "PyAnimate.h"
@@ -20,6 +22,7 @@
 #include "PyPositionHelper.h"
 #include "UIGridPathfinding.h"
 #include <cstdio>
+#include <climits>
 #include <cstring>
 
 #include "GL.h"   // the GL header, and MCRF_HAS_GL (#731)
@@ -495,6 +498,289 @@ bool Entity3D::checkFloatTarget(const std::string& name, float final_value) cons
 }
 
 namespace {
+bool allDigitsKey(const std::string& s)
+{
+    if (s.empty() || s.size() > 9) return false;
+    for (char ch : s) if (ch < '0' || ch > '9') return false;
+    return true;
+}
+
+// "material[KEY].sprite_index" (#811): KEY, or false for any other name.
+bool splitMaterialProperty(const std::string& name, std::string& key)
+{
+    static const char prefix[] = "material[";
+    static const char suffix[] = "].sprite_index";
+    const size_t np = sizeof prefix - 1, ns = sizeof suffix - 1;
+    if (name.size() <= np + ns || name.compare(0, np, prefix) != 0 ||
+        name.compare(name.size() - ns, ns, suffix) != 0) return false;
+    key = name.substr(np, name.size() - np - ns);
+    return true;
+}
+
+// The normalised form "material[INDEX].sprite_index": the index, in range of `materials`.
+bool materialIndexProperty(const std::string& name, size_t materials, int& index)
+{
+    std::string key;
+    if (!splitMaterialProperty(name, key) || !allDigitsKey(key)) return false;
+    index = std::stoi(key);
+    return index >= 0 && static_cast<size_t>(index) < materials;
+}
+
+// The fewest cells among the textures the textured submeshes of `m` draw; 0 if none is.
+int wholeCellCount(const Model3D& m)
+{
+    int fewest = -1;
+    for (const auto& [mi, uvs] : m.surfaces()) {
+        if (!uvs) continue;
+        const PyTexture* tex = m.textureFor(mi);
+        if (!tex) continue;
+        const int c = tex->getSpriteCount();
+        if (fewest < 0 || c < fewest) fewest = c;
+    }
+    return fewest < 0 ? 0 : fewest;
+}
+}  // namespace
+
+std::string Entity3D::materialLabel(const Model3D& model, int index)
+{
+    const ModelMaterial* mat = model.materialAt(index);
+    if (mat && !mat->name.empty()) return "'" + mat->name + "'";
+    return "#" + std::to_string(index);
+}
+
+bool Entity3D::checkSpriteCell(long index, const std::shared_ptr<Model3D>& model)
+{
+    if (index < 0) {
+        PyErr_Format(PyExc_IndexError, "sprite_index must be >= 0 or None, got %ld", index);
+        return false;
+    }
+    if (!model) return true;   // checked when a model is assigned
+    // #811: the whole-model cell applies to every textured submesh (UVs and a texture in
+    // effect: the Model3D.texture override, else its material's texture), so each of their
+    // textures must have it. Submeshes with a material cell of their own are checked anyway:
+    // clearing that cell later must not reveal a cell that does not exist.
+    bool any = false;
+    for (const auto& [mi, uvs] : model->surfaces()) {
+        if (!uvs) continue;
+        const PyTexture* tex = model->textureFor(mi);
+        if (!tex) continue;
+        any = true;
+        const int count = tex->getSpriteCount();
+        const std::string whose = model->getTexture()
+            ? std::string("the model's texture")
+            : "the texture of material " + materialLabel(*model, mi);
+        if (count <= 0) {
+            PyErr_Format(PyExc_IndexError, "sprite_index %ld is out of range: %s has no sprite "
+                         "cells (did it load?)", index, whose.c_str());
+            return false;
+        }
+        if (index >= count) {
+            PyErr_Format(PyExc_IndexError,
+                         "sprite_index %ld is out of range: %s has %d cells (0..%d); sprite_index "
+                         "applies to every textured submesh, so each texture must have the cell "
+                         "(set_material_cell() picks a cell for one material)",
+                         index, whose.c_str(), count, count - 1);
+            return false;
+        }
+    }
+    if (!any) {
+        PyErr_Format(PyExc_ValueError,
+                     "sprite_index %ld: the entity's model has no texture, so it has no cells "
+                     "(give the model a texture first, or use sprite_index = None)", index);
+        return false;
+    }
+    return true;
+}
+
+bool Entity3D::resolveMaterialKey(const Model3D& model, const std::string& key, int& index)
+{
+    const int n = static_cast<int>(model.getMaterials().size());
+    if (allDigitsKey(key)) {
+        index = std::stoi(key);
+        if (index >= n) {
+            PyErr_Format(PyExc_IndexError, "material index %d is out of range: model '%s' has %d "
+                         "materials", index, model.getName().c_str(), n);
+            return false;
+        }
+        return true;
+    }
+    if (key.empty()) {
+        PyErr_Format(PyExc_KeyError, "material name is empty: address an unnamed material of "
+                     "model '%s' by its index", model.getName().c_str());
+        return false;
+    }
+    index = model.findMaterial(key);
+    if (index == -2) {
+        PyErr_Format(PyExc_ValueError, "material name '%s' is ambiguous: several materials of "
+                     "model '%s' share it; use its index", key.c_str(), model.getName().c_str());
+        return false;
+    }
+    if (index < 0) {
+        PyErr_Format(PyExc_KeyError, "model '%s' has no material named '%s' (material_names "
+                     "lists them)", model.getName().c_str(), key.c_str());
+        return false;
+    }
+    return true;
+}
+
+bool Entity3D::checkMaterialCell(long cell, const Model3D& model, int index)
+{
+    const std::string label = materialLabel(model, index);
+    if (cell < 0) {
+        PyErr_Format(PyExc_IndexError, "material %s cell must be >= 0 or None, got %ld",
+                     label.c_str(), cell);
+        return false;
+    }
+    bool uvs = false;
+    for (const auto& [mi, has_uvs] : model.surfaces()) uvs = uvs || (mi == index && has_uvs);
+    if (!uvs) {
+        PyErr_Format(PyExc_ValueError, "material %s of model '%s' has no faces with UVs, so a "
+                     "texture cell cannot be drawn on it", label.c_str(), model.getName().c_str());
+        return false;
+    }
+    const PyTexture* tex = model.textureFor(index);
+    if (!tex) {
+        PyErr_Format(PyExc_ValueError, "material %s of model '%s' has no texture (and the model "
+                     "no texture override), so it has no cells", label.c_str(),
+                     model.getName().c_str());
+        return false;
+    }
+    const int count = tex->getSpriteCount();
+    if (cell >= count) {
+        PyErr_Format(PyExc_IndexError, "cell %ld is out of range: the texture material %s draws "
+                     "has %d cells (0..%d)", cell, label.c_str(), count, count - 1);
+        return false;
+    }
+    return true;
+}
+
+bool Entity3D::checkCellsFor(const std::shared_ptr<Model3D>& model) const
+{
+    if (!model) return true;
+    if (sprite_index_ >= 0 && !checkSpriteCell(sprite_index_, model)) return false;
+    for (const auto& e : material_cells_) {
+        int index;
+        if (!resolveMaterialKey(*model, e.key, index)) return false;
+        if (!checkMaterialCell(e.cell, *model, index)) return false;
+    }
+    return true;
+}
+
+namespace {
+// The canonical key of material `index`: its name when that names it alone and is not all
+// digits (so it survives a swap to another model with the same material names), else its index.
+std::string canonicalMaterialKey(const Model3D& m, int index)
+{
+    const ModelMaterial* mat = m.materialAt(index);
+    if (mat && !mat->name.empty() && !allDigitsKey(mat->name) && m.findMaterial(mat->name) == index)
+        return mat->name;
+    return std::to_string(index);
+}
+}  // namespace
+
+void Entity3D::resolveMaterialCells()
+{
+    material_cells_resolved_.clear();
+    if (!model_) {
+        for (auto& e : material_cells_) e.index = -1;
+        return;
+    }
+    material_cells_resolved_.assign(model_->getMaterials().size(), -1);
+    // Later entries win; entries naming one material collapse to its canonical key. An entry
+    // this model cannot resolve (only reachable from C++: Python checks first) stays stored,
+    // unresolved.
+    std::vector<MaterialCellEntry> kept;
+    for (auto& e : material_cells_) {
+        int index = -1;
+        const int n = static_cast<int>(material_cells_resolved_.size());
+        if (allDigitsKey(e.key)) {
+            index = std::stoi(e.key);
+            if (index >= n) index = -1;
+        } else if (!e.key.empty()) {
+            index = model_->findMaterial(e.key);
+        }
+        if (index < 0) {
+            e.index = -1;
+            kept.push_back(e);
+            continue;
+        }
+        for (auto it = kept.begin(); it != kept.end();) {
+            it = it->index == index ? kept.erase(it) : it + 1;
+        }
+        kept.push_back({canonicalMaterialKey(*model_, index), e.cell, index});
+    }
+    material_cells_ = std::move(kept);
+    for (const auto& e : material_cells_)
+        if (e.index >= 0) material_cells_resolved_[e.index] = e.cell;
+}
+
+void Entity3D::setResolvedMaterialCell(int index, int cell)
+{
+    for (auto it = material_cells_.begin(); it != material_cells_.end();) {
+        it = it->index == index ? material_cells_.erase(it) : it + 1;
+    }
+    if (cell >= 0) material_cells_.push_back({canonicalMaterialKey(*model_, index), cell, index});
+    if (index >= 0 && static_cast<size_t>(index) < material_cells_resolved_.size())
+        material_cells_resolved_[index] = cell;
+}
+
+bool Entity3D::checkIntTarget(const std::string& name, const std::vector<int>& values,
+                              bool frame_list, bool delta) const
+{
+    int mindex;
+    if (model_ && materialIndexProperty(name, material_cells_resolved_.size(), mindex)) {
+        const int current = material_cells_resolved_[mindex];
+        if (!frame_list && current < 0) {
+            PyErr_Format(PyExc_ValueError,
+                         "material %s has no cell (None, its whole texture), so there is no cell to "
+                         "animate from: set_material_cell() a starting cell first, or animate a "
+                         "frame list", materialLabel(*model_, mindex).c_str());
+            return false;
+        }
+        for (int v : values) {
+            const long end = (!frame_list && delta) ? static_cast<long>(current) + v : v;
+            if (!checkMaterialCell(end, *model_, mindex)) return false;
+        }
+        return true;
+    }
+    if (name != "sprite_index") return true;
+    if (!frame_list && sprite_index_ < 0) {
+        PyErr_SetString(PyExc_ValueError,
+                        "sprite_index is None (the whole texture), so there is no cell to animate "
+                        "from: assign a starting cell first, or animate a frame list");
+        return false;
+    }
+    for (int v : values) {
+        const long end = (!frame_list && delta) ? static_cast<long>(sprite_index_) + v : v;
+        if (!checkSpriteCell(end, model_)) return false;
+    }
+    return true;
+}
+
+namespace {
+// #742: None (-> -1, no cell) or an int that names a cell of `model`'s texture.
+bool parseSpriteIndex(PyObject* value, const std::shared_ptr<Model3D>& model, int& out)
+{
+    if (value == Py_None) { out = -1; return true; }
+    if (!PyLong_Check(value)) {
+        PyErr_Format(PyExc_TypeError, "sprite_index must be an int or None, not %.200s",
+                     Py_TYPE(value)->tp_name);
+        return false;
+    }
+    int overflow = 0;
+    const long v = PyLong_AsLongAndOverflow(value, &overflow);
+    if (v == -1 && PyErr_Occurred()) return false;
+    if (overflow || v > INT_MAX) {
+        PyErr_SetString(PyExc_IndexError, "sprite_index is out of range");
+        return false;
+    }
+    if (!Entity3D::checkSpriteCell(v, model)) return false;
+    out = static_cast<int>(v);
+    return true;
+}
+}  // namespace
+
+namespace {
 // The ends are checked (checkFloatTarget); an easing that overshoots (back, elastic) passes
 // through values below them, so a scale is kept positive on the way.
 inline float positiveScale(float v) { return v > 1e-6f ? v : 1e-6f; }
@@ -549,7 +835,19 @@ bool Entity3D::setProperty(const std::string& name, float value)
 
 bool Entity3D::setProperty(const std::string& name, int value)
 {
-    if (name == "sprite_index") { sprite_index_ = value; return true; }
+    if (name == "sprite_index") {
+        // The ends were checked (checkIntTarget, at animate() and when the animation started)
+        // and Animation keeps an overshooting easing between them; nothing is clamped against
+        // the live texture here, so a texture that shrank under a running animation reaches
+        // the draw-time warning. Never below 0: -1 would be None.
+        sprite_index_ = value < 0 ? 0 : value;
+        return true;
+    }
+    int mindex;
+    if (model_ && materialIndexProperty(name, material_cells_resolved_.size(), mindex)) {
+        setResolvedMaterialCell(mindex, value < 0 ? 0 : value);   // #811: as sprite_index
+        return true;
+    }
     if (name == "visible") { visible_ = value != 0; return true; }
     if (name == "unlit") { unlit_ = value != 0; return true; }
     return false;
@@ -574,6 +872,11 @@ bool Entity3D::getProperty(const std::string& name, float& value) const
 bool Entity3D::getProperty(const std::string& name, int& value) const
 {
     if (name == "sprite_index") { value = sprite_index_; return true; }
+    int mindex;
+    if (model_ && materialIndexProperty(name, material_cells_resolved_.size(), mindex)) {
+        value = material_cells_resolved_[mindex];   // -1: None
+        return true;
+    }
     if (name == "visible") { value = visible_ ? 1 : 0; return true; }
     if (name == "unlit") { value = unlit_ ? 1 : 0; return true; }
     return false;
@@ -598,18 +901,12 @@ bool splitBoneProperty(const std::string& name, std::string& key, unsigned char&
     return false;
 }
 
-bool allDigits(const std::string& s)
-{
-    if (s.empty() || s.size() > 9) return false;
-    for (char ch : s) if (ch < '0' || ch > '9') return false;
-    return true;
-}
 
 // The normalised form "bone[INDEX].comp": the index (in range of `bones`) and the bit.
 bool boneIndexProperty(const std::string& name, size_t bones, int& index, unsigned char& comp)
 {
     std::string key;
-    if (!splitBoneProperty(name, key, comp) || !allDigits(key)) return false;
+    if (!splitBoneProperty(name, key, comp) || !allDigitsKey(key)) return false;
     index = std::stoi(key);
     return index >= 0 && static_cast<size_t>(index) < bones;
 }
@@ -619,6 +916,7 @@ bool Entity3D::hasProperty(const std::string& name) const
 {
     int index; unsigned char comp;
     if (model_ && boneIndexProperty(name, model_->getBoneCount(), index, comp)) return true;
+    if (model_ && materialIndexProperty(name, material_cells_resolved_.size(), index)) return true;
     return name == "world_x" || name == "world_y" || name == "world_z" ||
            name == "rotation" || name == "pitch" || name == "roll" || name == "depth_bias" ||
            name == "scale" || name == "scale_x" || name == "scale_y" || name == "scale_z" ||
@@ -629,6 +927,17 @@ bool Entity3D::normalizeAnimProperty(std::string& name) const
 {
     std::string key;
     unsigned char comp;
+    if (splitMaterialProperty(name, key)) {   // #811: "material[NAME].sprite_index"
+        if (!model_) {
+            PyErr_Format(PyExc_ValueError, "'%s': this Entity3D has no model (material properties "
+                         "need a model)", name.c_str());
+            return false;
+        }
+        int index;
+        if (!resolveMaterialKey(*model_, key, index)) return false;
+        name = "material[" + std::to_string(index) + "].sprite_index";
+        return true;
+    }
     if (!splitBoneProperty(name, key, comp)) return true;  // not a bone property
     if (!model_ || !model_->hasSkeleton() || model_->getBoneCount() == 0) {
         PyErr_Format(PyExc_ValueError,
@@ -637,7 +946,7 @@ bool Entity3D::normalizeAnimProperty(std::string& name) const
         return false;
     }
     int index;
-    if (allDigits(key)) {
+    if (allDigitsKey(key)) {
         index = std::stoi(key);
         if (static_cast<size_t>(index) >= model_->getBoneCount()) {
             PyErr_Format(PyExc_ValueError, "'%s': bone index %d out of range: model '%s' has %d bones",
@@ -1034,14 +1343,42 @@ void Entity3D::render(const mat4& world, const mat4& view, const mat4& proj, uns
         // by a slope-scaled offset, enabled for this model only. Nothing between the enable
         // and the disable can leave early, so the state never outlives this entity.
         const bool biased = depth_bias_ != 0.0f;
+        // #742, #811: sprite cells, per draw (a shared model is not touched): each textured
+        // submesh shows its material's cell (set_material_cell) if the entity set one, else
+        // the whole-model sprite_index cell, else its whole texture; Model3D counts a cell in
+        // the texture that submesh draws. Assignment checked the cells, but a shared model's
+        // texture may have changed since: a submesh whose cell no longer exists is reported
+        // and skipped (SurfaceState). A model with no textured submesh left under a
+        // sprite_index is reported here and not drawn (drawing it whole would hide that).
+        DrawCells cells;
+        cells.whole = sprite_index_;
+        cells.by_material = &material_cells_resolved_;
+        bool anyCell = sprite_index_ >= 0;
+        for (int c : material_cells_resolved_) anyCell = anyCell || c >= 0;
+        if (sprite_index_ >= 0 && wholeCellCount(*model_) == 0) {
+            bool textured = false;
+            for (const auto& [mi, uvs] : model_->surfaces())
+                textured = textured || (uvs && model_->textureFor(mi));
+            if (!textured) {
+                char key[64], msg[320];
+                std::snprintf(key, sizeof key, "Entity3D.sprite_index:%d/0", sprite_index_);
+                std::snprintf(msg, sizeof msg,
+                    "Entity3D sprite_index %d: its model has no texture any more (0 cells); "
+                    "the entity's model is not drawn until sprite_index is None or the model "
+                    "has a texture", sprite_index_);
+                mcrf::warnOnceAbout(key, msg);
+                return;
+            }
+        }
+        const DrawCells* cellp = anyCell ? &cells : nullptr;
         if (biased) {
             glEnable(GL_POLYGON_OFFSET_FILL);
             glPolygonOffset(depth_bias_, depth_bias_);
         }
         if (model_->hasSkeleton() && !bone_matrices_.empty()) {
-            model_->renderSkinned(shader, model, view, proj, bone_matrices_, &tint, unlit_);
+            model_->renderSkinned(shader, model, view, proj, bone_matrices_, &tint, unlit_, cellp);
         } else {
-            model_->render(shader, model, view, proj, &tint, unlit_);
+            model_->render(shader, model, view, proj, &tint, unlit_, cellp);
         }
         if (biased) {
             glPolygonOffset(0.0f, 0.0f);
@@ -1076,7 +1413,8 @@ bool refuseChild(PyEntity3DObject* self, const char* what)
 int Entity3D::init(PyEntity3DObject* self, PyObject* args, PyObject* kwds)
 {
     static const char* kwlist[] = {"pos", "viewport", "rotation", "scale", "visible", "color",
-                                   "pitch", "roll", "unlit", "depth_bias", "model", NULL};
+                                   "pitch", "roll", "unlit", "depth_bias", "model",
+                                   "sprite_index", NULL};
 
     PyObject* pos_obj = nullptr;
     PyObject* viewport_obj = nullptr;
@@ -1089,10 +1427,11 @@ int Entity3D::init(PyEntity3DObject* self, PyObject* args, PyObject* kwds)
     int unlit = 0;
     PyObject* depth_bias_obj = nullptr;
     PyObject* model_obj = nullptr;
+    PyObject* sprite_index_obj = nullptr;
 
-    if (!PyArg_ParseTupleAndKeywords(args, kwds, "|OOfOpOffpOO", const_cast<char**>(kwlist),
+    if (!PyArg_ParseTupleAndKeywords(args, kwds, "|OOfOpOffpOOO", const_cast<char**>(kwlist),
             &pos_obj, &viewport_obj, &rotation, &scale_obj, &visible, &color_obj, &pitch, &roll,
-            &unlit, &depth_bias_obj, &model_obj)) {
+            &unlit, &depth_bias_obj, &model_obj, &sprite_index_obj)) {
         return -1;
     }
     // #793: the model, checked as the setter checks it, before anything is changed.
@@ -1104,6 +1443,9 @@ int Entity3D::init(PyEntity3DObject* self, PyObject* args, PyObject* kwds)
         }
         model = ((PyModel3DObject*)model_obj)->data;
     }
+    // #742: checked against the model's texture, before anything is changed.
+    int sprite_index = -1;
+    if (sprite_index_obj && !parseSpriteIndex(sprite_index_obj, model, sprite_index)) return -1;
     float depth_bias = 0.0f;
     if (depth_bias_obj && !mcrf::to_float(depth_bias_obj, depth_bias, "depth_bias")) return -1;
     if (!std::isfinite(rotation) || !std::isfinite(pitch) || !std::isfinite(roll)) {
@@ -1138,6 +1480,7 @@ int Entity3D::init(PyEntity3DObject* self, PyObject* args, PyObject* kwds)
 
     self->data->scale_ = scale;
     self->data->setModel(model);
+    self->data->sprite_index_ = sprite_index;
 
     // Parse color
     if (color_obj && color_obj != Py_None) {
@@ -1331,17 +1674,125 @@ E3D_FLOAT_ACCESSOR(scale_y, scale_.y, true)
 E3D_FLOAT_ACCESSOR(scale_z, scale_.z, true)
 #undef E3D_FLOAT_ACCESSOR
 
+namespace {
+// #811: a material argument, a name (str) or an index (int; an all-digit str is an index too).
+bool parseMaterialKey(PyObject* obj, std::string& key)
+{
+    if (PyUnicode_Check(obj)) {
+        const char* s = PyUnicode_AsUTF8(obj);
+        if (!s) return false;
+        key = s;
+        return true;
+    }
+    if (PyLong_Check(obj) && !PyBool_Check(obj)) {
+        int overflow = 0;
+        const long v = PyLong_AsLongAndOverflow(obj, &overflow);
+        if (v == -1 && PyErr_Occurred()) return false;
+        if (overflow || v < 0 || v > 999999999) {
+            PyErr_Format(PyExc_IndexError, "material index %R is out of range", obj);
+            return false;
+        }
+        key = std::to_string(v);
+        return true;
+    }
+    PyErr_Format(PyExc_TypeError, "material must be a name (str) or an index (int), not %.200s",
+                 Py_TYPE(obj)->tp_name);
+    return false;
+}
+
+// A material cell value: None (-1) or an int (range checked by the caller)
+bool parseCellValue(PyObject* obj, long& out)
+{
+    if (obj == Py_None) { out = -1; return true; }
+    if (!PyLong_Check(obj) || PyBool_Check(obj)) {
+        PyErr_Format(PyExc_TypeError, "a cell must be an int or None, not %.200s",
+                     Py_TYPE(obj)->tp_name);
+        return false;
+    }
+    int overflow = 0;
+    out = PyLong_AsLongAndOverflow(obj, &overflow);
+    if (out == -1 && PyErr_Occurred()) return false;
+    if (overflow || out > INT_MAX || out < 0) {
+        PyErr_Format(PyExc_IndexError, "cell %R is out of range (cells are >= 0; None clears)", obj);
+        return false;
+    }
+    return true;
+}
+}  // namespace
+
+PyObject* Entity3D::py_set_material_cell(PyEntity3DObject* self, PyObject* args, PyObject* kwds)
+{
+    static const char* kwlist[] = {"material", "cell", NULL};
+    PyObject* material_obj;
+    PyObject* cell_obj;
+    if (!PyArg_ParseTupleAndKeywords(args, kwds, "OO", const_cast<char**>(kwlist), &material_obj,
+                                     &cell_obj)) return NULL;
+    std::string key;
+    long cell;
+    if (!parseMaterialKey(material_obj, key) || !parseCellValue(cell_obj, cell)) return NULL;
+    Entity3D& e = *self->data;
+    if (e.model_) {
+        int index;
+        if (!resolveMaterialKey(*e.model_, key, index)) return NULL;
+        if (cell >= 0 && !checkMaterialCell(cell, *e.model_, index)) return NULL;
+        e.setResolvedMaterialCell(index, static_cast<int>(cell));
+    } else {
+        // No model: stored as given, checked when a model is assigned.
+        for (auto it = e.material_cells_.begin(); it != e.material_cells_.end();) {
+            it = it->key == key ? e.material_cells_.erase(it) : it + 1;
+        }
+        if (cell >= 0) e.material_cells_.push_back({key, static_cast<int>(cell), -1});
+    }
+    Py_RETURN_NONE;
+}
+
+PyObject* Entity3D::py_material_cell(PyEntity3DObject* self, PyObject* args, PyObject* kwds)
+{
+    static const char* kwlist[] = {"material", NULL};
+    PyObject* material_obj;
+    if (!PyArg_ParseTupleAndKeywords(args, kwds, "O", const_cast<char**>(kwlist), &material_obj))
+        return NULL;
+    std::string key;
+    if (!parseMaterialKey(material_obj, key)) return NULL;
+    const Entity3D& e = *self->data;
+    int cell = -1;
+    if (e.model_) {
+        int index;
+        if (!resolveMaterialKey(*e.model_, key, index)) return NULL;
+        cell = e.material_cells_resolved_[index];
+    } else {
+        for (const auto& en : e.material_cells_) if (en.key == key) cell = en.cell;
+    }
+    if (cell < 0) Py_RETURN_NONE;
+    return PyLong_FromLong(cell);
+}
+
+PyObject* Entity3D::get_material_cells(PyEntity3DObject* self, void*)
+{
+    mcrf::PyRef d(PyDict_New());
+    if (!d) return NULL;
+    for (const auto& en : self->data->material_cells_) {
+        mcrf::PyRef k(allDigitsKey(en.key) ? PyLong_FromString(en.key.c_str(), nullptr, 10)
+                                           : PyUnicode_FromString(en.key.c_str()));
+        if (!k) return NULL;
+        mcrf::PyRef v(PyLong_FromLong(en.cell));
+        if (!v || PyDict_SetItem(d.get(), k.get(), v.get()) < 0) return NULL;
+    }
+    return d.release();
+}
+
 PyObject* Entity3D::get_sprite_index(PyEntity3DObject* self, void*)
 {
+    if (self->data->sprite_index_ < 0) Py_RETURN_NONE;
     return PyLong_FromLong(self->data->sprite_index_);
 }
 
+
 int Entity3D::set_sprite_index(PyEntity3DObject* self, PyObject* value, void*)
 {
-    if (!PyLong_Check(value)) { PyErr_SetString(PyExc_TypeError, "sprite_index must be an int"); return -1; }
-    long v = PyLong_AsLong(value);
-    if (v == -1 && PyErr_Occurred()) return -1;
-    self->data->sprite_index_ = (int)v;
+    int idx;
+    if (!parseSpriteIndex(value, self->data->model_, idx)) return -1;
+    self->data->sprite_index_ = idx;
     return 0;
 }
 
@@ -1462,6 +1913,8 @@ int Entity3D::set_model(PyEntity3DObject* self, PyObject* value, void* closure)
     }
 
     PyModel3DObject* model_obj = (PyModel3DObject*)value;
+    // #742, #811: the new model must hold the entity's cells (as Billboard.texture does).
+    if (!self->data->checkCellsFor(model_obj->data)) return -1;
     self->data->setModel(model_obj->data);
     return 0;
 }
@@ -2095,6 +2548,34 @@ PyObject* Entity3D::py_get_bone_pose(PyEntity3DObject* self, PyObject* args, PyO
 // Method and GetSet tables
 
 PyMethodDef Entity3D::methods[] = {
+    {"set_material_cell", (PyCFunction)Entity3D::py_set_material_cell, METH_VARARGS | METH_KEYWORDS,
+     MCRF_METHOD(Entity3D, set_material_cell,
+         MCRF_SIG("(material: str | int, cell: int | None)", "None"),
+         MCRF_DESC("Draw one sprite cell of the texture of one material of this entity's model (a face, "
+                   "a screen), leaving the other materials alone. Per entity: entities sharing a model "
+                   "each hold their own cells. It wins over sprite_index for that material; None goes "
+                   "back to sprite_index's cell, or the whole texture. Animatable as "
+                   "'material[NAME].sprite_index'.")
+         MCRF_ARGS_START
+         MCRF_ARG("material", "a name from Model3D.material_names, or an index; an all-digit str is an index")
+         MCRF_ARG("cell", "a cell of the texture that material draws (Model3D.texture if set, else the "
+                          "material's), row-major at its sprite size; None clears")
+         MCRF_RAISES("KeyError", "no material has that name; IndexError: a material index or cell out of "
+                     "range; ValueError: the material has no texture or no faces with UVs, or the name is "
+                     "ambiguous; TypeError: wrong types")
+         MCRF_NOTE("With no model the cell is stored and checked when a model is assigned (an assignment "
+                   "it does not fit raises).")
+         MCRF_LINK("docs/3D_SYSTEM_GUIDE.md", "Flipbook cells")
+     )},
+    {"material_cell", (PyCFunction)Entity3D::py_material_cell, METH_VARARGS | METH_KEYWORDS,
+     MCRF_METHOD(Entity3D, material_cell,
+         MCRF_SIG("(material: str | int)", "int | None"),
+         MCRF_DESC("The cell set_material_cell() gave this material, or None.")
+         MCRF_ARGS_START
+         MCRF_ARG("material", "a name or an index, as set_material_cell() takes")
+         MCRF_RETURNS("the cell, or None if the entity set none for it")
+         MCRF_RAISES("KeyError", "no material has that name (with a model); IndexError: index out of range")
+     )},
     {"set_bone_pose", (PyCFunction)Entity3D::py_set_bone_pose, METH_VARARGS | METH_KEYWORDS,
      MCRF_METHOD(Entity3D, set_bone_pose,
          MCRF_SIG("(bone: str | int, rotation: tuple[float, float, float, float] | None = None, "
@@ -2185,7 +2666,7 @@ PyMethodDef Entity3D::methods[] = {
      "update_visibility() -> None\n\n"
      "Recompute field of view from current position. RuntimeError on a child."},
     {"animate", (PyCFunction)Entity3D::py_animate, METH_VARARGS | METH_KEYWORDS,
-     "animate(property: str, target: Any, duration: float, easing: Easing | str | None = None, delta: bool = False, loop: bool = False, callback: Callable[..., Any] | None = None, conflict_mode: str = 'replace') -> Animation\n\n"
+     "animate(property: str, target: Any, duration: float, easing: Easing | str | None = None, delta: bool = False, loop: bool = False, callback: Callable[..., Any] | None = None, conflict_mode: str = 'replace', hold: float | None = None) -> Animation\n\n"
      "Animate a property over time.\n\n"
      "Args:\n"
      "    property: A float or int attribute: world_x, world_y, world_z, rotation, pitch, roll, scale,\n"
@@ -2197,6 +2678,9 @@ PyMethodDef Entity3D::methods[] = {
      "        '12' is reached by Model3D.bone_index('12')). The animation's property, and\n"
      "        what its callback receives, is spelt with the index: 'bone[<i>].rotation', i\n"
      "        the bone's position in Model3D.bone_names.\n"
+     "        'material[NAME].sprite_index' (int, a frame list too) flips one material's cell\n"
+     "        (set_material_cell), NAME a material name or index (digits only: an index); spelt\n"
+     "        'material[<i>].sprite_index'.\n"
      "    target: Target value (float, or int for sprite_index/visible; a bone rotation is a\n"
      "        quaternion (x, y, z, w), a translation or scale (x, y, z))\n"
      "    duration: Animation duration in seconds\n"
@@ -2206,7 +2690,12 @@ PyMethodDef Entity3D::methods[] = {
      "    conflict_mode: 'replace', 'queue', or 'error'; 'queue' behind a looping animation\n"
      "        never runs until that one is stopped; behind a chain or group step it waits only\n"
      "        for that step and takes the property when it ends, ahead of a step beginning on\n"
-     "        it in that same instant (that step is cancelled; its time still runs out)"},
+     "        it in that same instant (that step is cancelled; its time still runs out)\n"
+     "    hold: Pose rate (#806): seconds each value is held, None (default) for continuous.\n"
+     "        Sampled at whole multiples of hold on the engine's animation clock, so bones\n"
+     "        animated with one hold change pose on the same frames (a bone rotation is the\n"
+     "        slerp at that moment); the end value lands exactly at the end. ValueError unless\n"
+     "        finite and at least one microsecond."},
     {"follow_path", (PyCFunction)Entity3D::py_follow_path, METH_VARARGS | METH_KEYWORDS,
      MCRF_METHOD(Entity3D, follow_path,
          MCRF_SIG("(path: list[tuple[int, int]] | AStarPath, /, *, append: bool = False)", "None"),
@@ -2275,7 +2764,18 @@ PyGetSetDef Entity3D::getsetters[] = {
     {"scale_z", (getter)Entity3D::get_scale_z, (setter)Entity3D::set_scale_z,
      "Z scale factor (float). Animatable.", NULL},
     {"sprite_index", (getter)Entity3D::get_sprite_index, (setter)Entity3D::set_sprite_index,
-     "Sprite index for billboard rendering (int). Animatable.", NULL},
+     "Cell of the model's textures drawn (int | None, default None). None draws each texture "
+     "whole; an int draws that sprite cell (row-major, the texture's sprite size, as Billboard "
+     "counts) on every textured submesh, counted in the texture it draws (Model3D.texture, else "
+     "its material's): a flipbook face or screen. A material's own cell (set_material_cell) wins "
+     "for that material. Per entity, so entities sharing a model draw different cells. Every "
+     "textured submesh's texture must have the cell (IndexError; ValueError if the model has no "
+     "texture); with no model it is checked when one is assigned. Animatable (an int or a frame "
+     "list) (#742, #811).", NULL},
+    {"material_cells", (getter)Entity3D::get_material_cells, NULL,
+     "Per-material sprite cells this entity set (dict[str | int, int], read-only): material name "
+     "(or index, for an unnamed material) -> cell. A copy; change it with set_material_cell() (#811).",
+     NULL},
     {"color", (getter)Entity3D::get_color, (setter)Entity3D::set_color,
      "Entity colour (Color). Multiplies the model's vertex colours (white = unchanged, the default); "
      "a model-less entity draws nothing. Alpha below 255 is translucent: drawn after the opaque "

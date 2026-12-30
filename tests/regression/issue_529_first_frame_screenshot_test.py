@@ -36,11 +36,8 @@ def run(case, windowed, forever=False):
     env = dict(os.environ, CASE_529=case, OUT_529=out_dir)
     cmd = [sys.executable] + ([] if windowed else ["--headless"]) + (["--run-forever"] if forever else []) + ["--exec", CHILD]
     try:
-        r = subprocess.run(cmd, capture_output=True, text=True, timeout=120, env=env,
+        r = subprocess.run(cmd, capture_output=True, text=True, env=env,
                            cwd=os.getcwd())
-    except subprocess.TimeoutExpired:
-        check(False, "%s/%s/%s timed out (the scenario never reached its end)" % (case, windowed, forever))
-        return None
     finally:
         shutil.rmtree(out_dir, ignore_errors=True)
     lines = [l for l in r.stdout.splitlines() if l.startswith("RESULT ")]

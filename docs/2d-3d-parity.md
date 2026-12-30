@@ -33,6 +33,7 @@ content differs for a stated reason), **diverges** (deliberate, reason given),
 |---|---|---|---|---|
 | World / view split | one `GridData`, many `GridView`s | `Viewport3D` owns nav grid, layers and entities | gap | #661 (design: a `World3D`, or the 3D world is a `GridData` plus height) |
 | View is a drawable | `Grid` has `parent`, `bounds`, `global_bounds`, hover callbacks | `Viewport3D` has the same members | same | `tests/regression/issue_633_viewport3d_drawable_members_test.py` sweeps every drawable type |
+| Child transform | a drawable's `children` take its placement: `Frame.children` its `pos`, `origin` and `rotation`; `Grid.children` its camera, `camera_rotation` and `zoom` (pixel-scaled), on every draw path | `Entity3D.children` take the parent's position, rotation and scale | same | #812: before 0.7.0 a rotated 2D Frame's children stayed upright unless it drew through a texture. To keep a 2D child upright, make it a sibling. `tests/regression/issue_812_children_turn_test.py`, `issue_812_grid_zoom_children_test.py` |
 | Cell query | `grid.at(x, y) -> GridPoint` | `vp.at(x, z) -> VoxelPoint` | same shape | both have `walkable`, `transparent`, `entities`, `grid_pos`; `VoxelPoint` adds `height`, `cost` (3D inputs); `GridPoint` adds layer attributes (cell-shaped layers are 2D only) |
 | Entity's view of a cell | `Entity.at() -> GridPoint` | `Entity3D.at() -> dict` (`visible`, `discovered`) | gap | part of perspective, see #661 |
 
@@ -91,7 +92,7 @@ content differs for a stated reason), **diverges** (deliberate, reason given),
 | Orbit | n/a | `orbit_camera(angle, distance, height)` around `camera_target` | 3D only | #657 |
 | Screen to world | callbacks only | `screen_to_world(x, y, y_plane)` | gap (both) | #662: `screen_to_cell` / `cell_to_screen` on both, `world_to_screen` in 3D |
 | Cell callbacks | `on_cell_click`, `on_cell_enter`, `on_cell_exit`, `hovered_cell` | none | gap | #663. The names carry over; the pick does not: a 2D point is one cell, a 3D ray can hit terrain, an entity, a voxel or sky, so 3D needs a stated pick rule |
-| Diegetic UI | `Grid.children` in world space | none | gap | needs `world_to_screen` (#662) and a depth rule |
+| Diegetic UI | `Grid.children` in world space (scaled by `zoom`, #812) | none | gap | needs `world_to_screen` (#662) and a depth rule |
 
 ## 3D only, with no 2D reading
 

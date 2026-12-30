@@ -33,12 +33,8 @@ WINDOWS = 5
 
 
 # ---- supervision ----------------------------------------------------------
-# Scaled by the suite's own slow-run knob so the alternate-build suites
-# (valgrind-test, asan-test, ...) do not trip the supervisor on their own latency.
-# SOAK_SECONDS itself is NOT scaled: it is the workload, not a deadline.
-_SLOW = float(os.environ.get("MCRF_TIMEOUT_MULTIPLIER", "1") or "1")
-STALL_SECONDS = 30.0 * _SLOW                 # hang detector only
-HARD_DEADLINE = SOAK_SECONDS + 60.0 * _SLOW  # hang detector only
+STALL_SECONDS = 300                   # hang detector only
+HARD_DEADLINE = SOAK_SECONDS + 600    # hang detector only
 
 failures = []
 

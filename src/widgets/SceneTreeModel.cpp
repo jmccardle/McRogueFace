@@ -1,3 +1,4 @@
+#include <stdexcept>
 #include "widgets/SceneTreeModel.h"
 #include "GameEngine.h"
 #include "GridData.h"
@@ -107,7 +108,8 @@ const char* SceneTreeModel::typeName(const UIDrawable& d)
         case PyObjectsEnum::UITREEVIEW: return "TreeView";
         case PyObjectsEnum::UINATIVE: return "Native";
     }
-    return "Drawable";
+    // #825: no catch-all name: a new kind must be named above (-Wswitch flags it).
+    throw std::logic_error("SceneTreeModel::typeName: unhandled PyObjectsEnum");
 }
 
 void SceneTreeModel::refresh()

@@ -104,15 +104,10 @@ SWITCH_INTERVAL = 1e-4
 # Per participant. The >= 30 gate is checked separately and is the requirement; 200 is
 # what this costs (~20 ms for the whole section), and more cycles means more places a
 # clobber could land, so the number is chosen for sensitivity, not for the gate.
-# The deadlines only stop a stuck loop; the gates are the counts. Scaled like the
-# runner's own timeout, so a loaded machine (CI: 6 runners on 12 cores) is not a
-# failure: section 3 managed 23 of 25 frames in 6 s at load average 50 (goblin 2057), and
-# again under run_tests -j 8 locally (2026-11-29), so its deadline is now 25 s (~1.5 s idle).
-_SLOW = float(os.environ.get("MCRF_TIMEOUT_MULTIPLIER", "1"))
+# Every loop runs to its count, however long that takes on the machine at hand.
 S2_TARGET_ITERS = 200
-S2_DEADLINE = 3.0 * _SLOW
 S3_FRAMES = 25                # each frame forces a real render (~60 ms in headless)
-S3_DEADLINE = 25.0 * _SLOW   # a stuck-loop detector under the runner's 40 s budget, not a speed gate
+MIN_OBSERVER_ITERS = 30
 
 failures = []
 scene_counter = [0]
@@ -300,8 +295,7 @@ def section2_concurrent_observers():
 
     main_iters = 0
     main_mismatches = 0
-    deadline = time.monotonic() + S2_DEADLINE
-    while main_iters < S2_TARGET_ITERS and time.monotonic() < deadline:
+    while main_iters < S2_TARGET_ITERS:
         gd.compute_fov(P, radius=R_P)
         got = read_fov(gd)          # <-- the split-able pair; the gate lives here
         main_iters += 1
@@ -310,18 +304,13 @@ def section2_concurrent_observers():
         mcrfpy.step(0.016)
 
     # Let the observers reach their own iteration gate before stopping them.
-    while (time.monotonic() < deadline
-           and min(stats["obs1"][0], stats["obs2"][0]) < S2_TARGET_ITERS
+    while (min(stats["obs1"][0], stats["obs2"][0]) < S2_TARGET_ITERS
            and all(t.is_alive() for t in threads)):
         time.sleep(0.005)
 
     stop.set()
     for t in threads:
-        t.join(timeout=2.0)
-
-    for name, t in zip(("obs1", "obs2"), threads):
-        if t.is_alive():
-            errors.append(f"{name} thread still alive after join(timeout=2.0)")
+        t.join()
 
     o1_iters, o1_bad = stats["obs1"]
     o2_iters, o2_bad = stats["obs2"]
@@ -372,7 +361,7 @@ def section3_renderer():
                golden_persp != golden_P)
 
     stop = threading.Event()
-    stats = {}
+    stats = {"obs": (0, 0)}       # (iterations, mismatches), published live
     errors = []
 
     def hammer():
@@ -384,10 +373,9 @@ def section3_renderer():
                 iters += 1
                 if len(mask.cells) == 0:
                     mismatches += 1
+                stats["obs"] = (iters, mismatches)
         except BaseException as exc:  # noqa: BLE001
             errors.append(repr(exc))
-        finally:
-            stats["obs"] = (iters, mismatches)
 
     thread = threading.Thread(target=hammer, name="obs-render", daemon=True)
     thread.start()
@@ -399,9 +387,9 @@ def section3_renderer():
     persp_bad = 0
     render_failed = 0
     frame0 = mcrfpy.get_metrics()["current_frame"]
-    deadline = time.monotonic() + S3_DEADLINE
     try:
-        while frames < S3_FRAMES and time.monotonic() < deadline:
+        # Until both have done their share: the observer may get few turns on a busy machine.
+        while frames < S3_FRAMES or (thread.is_alive() and stats["obs"][0] < MIN_OBSERVER_ITERS):
             # 1. The engine's own FOV consumer: builds/refreshes the entity's
             #    perspective_map (internally compute_fov + is_in_fov, one atomic C call).
             player.update_visibility()
@@ -428,10 +416,10 @@ def section3_renderer():
             frames += 1
     finally:
         stop.set()
-        thread.join(timeout=2.0)
+        thread.join()
         shutil.rmtree(tmpdir, ignore_errors=True)
 
-    obs_iters, obs_empty = stats.get("obs", (0, 0))
+    obs_iters, obs_empty = stats["obs"]
     frame_delta = mcrfpy.get_metrics()["current_frame"] - frame0
     print(f"  frames = {frames}   engine current_frame delta = {frame_delta}   "
           f"observer iterations = {obs_iters}")
@@ -441,15 +429,13 @@ def section3_renderer():
     for err in errors:
         failures.append(f"section 3 observer error -- {err}")
         print(f"  FAIL section 3 observer error -- {err}")
-    if thread.is_alive():
-        failures.append("section 3 observer thread still alive after join(timeout=2.0)")
 
     check_true(f"the frame loop actually ran {S3_FRAMES} frames (got {frames})",
                frames >= S3_FRAMES)
     check_true(f"the engine's frame counter actually advanced (delta {frame_delta} >= {S3_FRAMES})",
                frame_delta >= S3_FRAMES)
-    check_true(f"the background observer actually ran (>= 30 iterations, got {obs_iters})",
-               obs_iters >= 30)
+    check_true(f"the background observer actually ran (>= {MIN_OBSERVER_ITERS} iterations, got {obs_iters})",
+               obs_iters >= MIN_OBSERVER_ITERS)
     check("every render succeeded (failure count)", render_failed, 0)
     check("the observer's own masks were never empty (a hammering thread that returned "
           "nothing would make the arms above vacuous)", obs_empty, 0)

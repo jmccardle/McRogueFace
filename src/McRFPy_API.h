@@ -42,6 +42,8 @@ public:
     // mcrfpy.TextureWarning (a UserWarning): developer education about which texture
     // a grid draws with (#453, #454). Switched off with the warnings module.
     static PyObject* texture_warning;
+    // mcrfpy.RenderWarning (a UserWarning, #812): a setting that cannot show in the drawn frame.
+    static PyObject* render_warning;
     //inline static sf::Sprite sprite;
     //inline static sf::Texture texture;
     //static void setSpriteTexture(int);

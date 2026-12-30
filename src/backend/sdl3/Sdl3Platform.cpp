@@ -44,15 +44,80 @@
 // from renaming it, and initVideo() calls SDL_SetMainReady() instead.
 #define SDL_MAIN_HANDLED
 #include <SDL3/SDL_main.h>
+#if defined(__EMSCRIPTEN__)
+#include <emscripten/em_asm.h>
+#include <emscripten/em_js.h>
+#include <emscripten/em_macros.h>
+#include <emscripten/html5.h>
+#include <cstdlib>
+#endif
 
 #include <algorithm>
 #include <cmath>
 #include <cstring>
 #include <deque>
+#include <iostream>
 #include <optional>
 #include <stdexcept>
 #include <string>
 #include <vector>
+
+#if defined(__EMSCRIPTEN__)
+// #680: the browser's clipboard. SDL 3.4's Emscripten driver has none, so SDL keeps clipboard text
+// in a string inside the page. The engine keeps that store (get() reads it, synchronously) and
+// joins it to the browser's clipboard in both directions:
+//   * set() also hands the text to navigator.clipboard.writeText(). The engine runs a key or a
+//     click in the next frame, not inside the DOM handler, which is still within the page's
+//     transient user activation, so the browser allows it. The promise settles later, so a
+//     refusal cannot be set()'s result: it is reported on stderr, every time. A page with no
+//     navigator.clipboard (not a secure context) is a capability absent: warned once.
+//   * a paste (Ctrl+V, Cmd+V, Shift+Insert) with the canvas focused fires the DOM `paste` event,
+//     whose clipboardData is readable synchronously; its text is put into the store. It fires
+//     right after the keydown, before the frame that delivers that keydown to Python, so the
+//     game's Ctrl+V handler reads the pasted text with clipboard.get().
+// navigator.clipboard.readText() is never used: it is async and asks for permission.
+EM_JS_DEPS(mcrf_web_clipboard, "$UTF8ToString,$stringToNewUTF8");
+
+extern "C" void mcrf_web_clipboard_paste(char* text);   // below; called from the page
+
+// 1: the write was started (a refusal is reported when the promise rejects); 0: the page has no
+// navigator.clipboard.writeText.
+EM_JS(int, mcrf_web_clipboard_write, (const char* text), {
+    var clip = (typeof navigator !== 'undefined') ? navigator.clipboard : undefined;
+    if (!clip || typeof clip.writeText !== 'function') return 0;
+    clip.writeText(UTF8ToString(text)).catch(function(e) {
+        err('mcrfpy.clipboard: the browser refused to copy the text to its clipboard (' + e +
+            '); the text is only in the clipboard inside the page');
+    });
+    return 1;
+});
+
+// Once per page. SDL prevents the default action of every Ctrl+key keydown it reads from the
+// canvas (SDL_emscriptenevents.c, Emscripten_HandleKey), and the default action of the paste
+// chords is the `paste` event itself: so for those chords alone, on the canvas, this capturing
+// listener (which runs before SDL's, registered on the canvas) makes the event's preventDefault()
+// do nothing. SDL still reads the key, and Python still sees Ctrl+V. The paste listener takes
+// only pastes into the canvas, never the playground's editor or REPL.
+EM_JS(void, mcrf_web_clipboard_install, (), {
+    if (Module.__mcrfClipboardBridge) return;
+    Module.__mcrfClipboardBridge = true;
+    var canvasFocused = function() {
+        var c = document.querySelector('#canvas');
+        return !!c && document.activeElement === c;
+    };
+    window.addEventListener('keydown', function(e) {
+        if (!canvasFocused()) return;
+        var k = e.key, c = e.code;
+        var paste = ((e.ctrlKey || e.metaKey) && !e.altKey && (k === 'v' || k === 'V' || c === 'KeyV'))
+                    || (e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey && k === 'Insert');
+        if (paste) e.preventDefault = function() {};
+    }, true);
+    document.addEventListener('paste', function(e) {
+        if (!canvasFocused() || !e.clipboardData) return;
+        _mcrf_web_clipboard_paste(stringToNewUTF8(e.clipboardData.getData('text/plain')));
+    });
+});
+#endif
 
 namespace mcrf::platform {
 
@@ -92,6 +157,63 @@ void initVideo()
 void quitVideo() { SDL_QuitSubSystem(SDL_INIT_VIDEO); }
 
 } // namespace sdl3
+
+#if defined(__EMSCRIPTEN__)
+// #815: on the web the keys are read from #canvas (initVideo), but SDL takes the focus from the
+// page's window. A click on another element of the page blurs the canvas only: the window keeps
+// the focus, SDL sends no FOCUS_LOST and the releases of the keys held then go to that element,
+// so SDL and the engine would hold them forever. So the canvas's focus is the window's focus:
+//   * the canvas's blur releases every key SDL holds (SDL_ResetKeyboard: a KEY_UP each, which the
+//     engine routes as real releases, so SDL never sends a stale one later), then queues a
+//     FOCUS_LOST, behind those KEY_UPs;
+//   * the canvas's focus queues a FOCUS_GAINED;
+//   * SDL's own FOCUS_GAINED, for the page's window, counts only while the canvas has the focus
+//     (translate()); its FOCUS_LOST always counts (the engine ignores a repeated one). A window
+//     blur blurs the focused element too, so the two sources agree.
+namespace {
+
+std::uint32_t& canvasWindowId()
+{
+    static std::uint32_t id = 0;
+    return id;
+}
+
+bool canvasHasFocus()
+{
+    return EM_ASM_INT({
+        var c = document.querySelector('#canvas');
+        return (c && document.activeElement === c && document.hasFocus()) ? 1 : 0;
+    }) != 0;
+}
+
+void pushFocusEvent(bool gained)
+{
+    SDL_Event e;
+    SDL_zero(e);
+    e.type = gained ? SDL_EVENT_WINDOW_FOCUS_GAINED : SDL_EVENT_WINDOW_FOCUS_LOST;
+    e.window.windowID = canvasWindowId();
+    if (!SDL_PushEvent(&e))
+        mcrf::warnOnce("canvas focus", std::string("SDL could not queue a focus event: ") + SDL_GetError());
+}
+
+EM_BOOL onCanvasFocus(int type, const EmscriptenFocusEvent*, void*)
+{
+    if (!canvasWindowId()) return EM_FALSE;
+    if (type == EMSCRIPTEN_EVENT_BLUR) SDL_ResetKeyboard();
+    pushFocusEvent(type == EMSCRIPTEN_EVENT_FOCUS);
+    return EM_FALSE;   // never preventDefault: the page moves its focus as usual
+}
+
+void watchCanvasFocus(std::uint32_t id)
+{
+    canvasWindowId() = id;
+    const EM_BOOL on = id != 0;
+    emscripten_set_focus_callback("#canvas", nullptr, EM_FALSE, on ? onCanvasFocus : nullptr);
+    emscripten_set_blur_callback("#canvas", nullptr, EM_FALSE, on ? onCanvasFocus : nullptr);
+}
+
+} // namespace
+#endif
 
 namespace {
 
@@ -204,6 +326,9 @@ public:
     {
         if (!window_) return;
         SDL_StopTextInput(window_);
+#if defined(__EMSCRIPTEN__)
+        if (canvasWindowId() == id_) watchCanvasFocus(0);   // #815
+#endif
         SDL_DestroyWindow(window_);
         window_ = nullptr;
         auto& pending = pendingEvents();
@@ -217,7 +342,11 @@ public:
     bool isOpen() const override { return window_ != nullptr; }
     bool hasFocus() const override
     {
+#if defined(__EMSCRIPTEN__)
+        return window_ && canvasHasFocus();   // #815: the canvas has the keys, or nothing has
+#else
         return window_ && (SDL_GetWindowFlags(window_) & SDL_WINDOW_INPUT_FOCUS);
+#endif
     }
 
     WindowStyle style() const override { return style_; }
@@ -556,6 +685,10 @@ private:
             throw mcrf::NoDisplayError("SDL_CreateWindow failed: " + err);
         }
         id_ = SDL_GetWindowID(window_);
+#if defined(__EMSCRIPTEN__)
+        watchCanvasFocus(id_);   // #815
+        mcrf_web_clipboard_install();   // #680
+#endif
         swap_interval_ = -1;     // #732 S5a: a new drawable: nothing set on it yet
         vsync_pending_ = true;   // the device applies vsync once its context is current here
         mapped_once_ = false;
@@ -738,6 +871,38 @@ mcrf::Vector2i pixelsIn(const Sdl3Window* w, float x, float y)
     return w ? w->pixels(x, y) : mcrf::Vector2i(int(x), int(y));
 }
 
+// #821: SDL_ResetKeyboard sends a KEY_UP for every key SDL holds (SDL_keyboard.c), with no
+// device (which == SDL_GLOBAL_KEYBOARD_ID, 0) and no raw code. A real key-up has one or the other:
+// X11's carries the X keycode, the web's the default keyboard (SDL_DEFAULT_KEYBOARD_ID).
+bool resetShaped(const SDL_KeyboardEvent& k)
+{
+    return !k.down && !k.repeat && k.which == 0 && k.raw == 0;
+}
+
+// #821: is this KEY_UP the release of a key held when its window lost the focus? A window that
+// loses the focus (X11 FocusOut, the page window's blur: SDL_SetKeyboardFocus(NULL); the canvas's
+// blur: onCanvasFocus) has SDL reset the keyboard and only then queue the FOCUS_LOST, in one go,
+// so those key-ups precede it in the queue with nothing between. Recognised by that structure,
+// never by timing: reset-shaped, and followed in SDL's queue, past reset-shaped key-ups of the
+// same window only, by that window's FOCUS_LOST. The queue is only peeked; nothing is reordered.
+bool releasedByFocusLoss(const SDL_Event& in)
+{
+    if (in.type != SDL_EVENT_KEY_UP || !resetShaped(in.key)) return false;
+    // At most one key-up per scancode, then the FOCUS_LOST.
+    static SDL_Event queued[SDL_SCANCODE_COUNT + 1];
+    const int n = SDL_PeepEvents(queued, SDL_arraysize(queued), SDL_PEEKEVENT, SDL_EVENT_FIRST,
+                                 SDL_EVENT_LAST);
+    for (int i = 0; i < n; ++i) {
+        const SDL_Event& e = queued[i];
+        if (e.type == SDL_EVENT_KEY_UP && resetShaped(e.key) && e.key.windowID == in.key.windowID)
+            continue;
+        // A reset with no window focused names none (0); the canvas's FOCUS_LOST names its window.
+        return e.type == SDL_EVENT_WINDOW_FOCUS_LOST &&
+               (in.key.windowID == 0 || e.window.windowID == in.key.windowID);
+    }
+    return false;
+}
+
 // SDL event -> RawEvent(s). false for the events the engine has no use for. Window events of a
 // window that is not ours are dropped; a key, text or pointer event keeps RawEvent::window 0
 // when SDL names no window of ours (GameEngine gives it to the main window).
@@ -758,6 +923,11 @@ bool translate(const SDL_Event& in, RawEvent& out)
         case SDL_EVENT_WINDOW_MOUSE_LEAVE: {
             Sdl3Window* w = windowFor(in.window.windowID);
             if (!w) return false;
+#if defined(__EMSCRIPTEN__)
+            // #815: the page's window has the focus, but the keys go to the canvas; without it
+            // the game has no keyboard (watchCanvasFocus).
+            if (in.type == SDL_EVENT_WINDOW_FOCUS_GAINED && !canvasHasFocus()) return false;
+#endif
             out.window = in.window.windowID;
             switch (in.type) {
                 case SDL_EVENT_WINDOW_CLOSE_REQUESTED:
@@ -783,6 +953,7 @@ bool translate(const SDL_Event& in, RawEvent& out)
             out.type = in.type == SDL_EVENT_KEY_DOWN ? T::KeyPressed : T::KeyReleased;
             out.key = sdl3::keyFromSdl(in.key.key);
             out.mods = modsFrom(in.key.mod);
+            out.from_focus_loss = releasedByFocusLoss(in);   // #821
             if (windowFor(in.key.windowID)) out.window = in.key.windowID;
             return true;
         case SDL_EVENT_TEXT_INPUT: {
@@ -870,6 +1041,14 @@ public:
             if (error) *error = SDL_GetError();
             return false;
         }
+#if defined(__EMSCRIPTEN__)
+        // #680: and the browser's clipboard (see mcrf_web_clipboard_write).
+        if (!mcrf_web_clipboard_write(text.c_str()))
+            mcrf::warnOnce("browser clipboard",
+                           "the page has no navigator.clipboard (it is not a secure context): "
+                           "clipboard text stays inside the page");
+        return true;
+#else
         // On X11, SDL asks for the selection without sending the request: until SDL next talks
         // to the server (the next frame's events), another program asking for the clipboard is
         // told there is no owner. Reading the events sends it, so the text is the system's when
@@ -877,10 +1056,30 @@ public:
         // events may be read; they stay queued for pollEvent().)
         if (mcrf::render::onDeviceThread()) SDL_PumpEvents();
         return true;
+#endif
     }
 };
 
 } // namespace
+
+#if defined(__EMSCRIPTEN__)
+// #680: a paste into the canvas (mcrf_web_clipboard_install): its text becomes the clipboard's,
+// as if set() had stored it. Owns `text` (stringToNewUTF8). A refusal is reported, not raised:
+// nothing in Python is waiting for it.
+extern "C" EMSCRIPTEN_KEEPALIVE void mcrf_web_clipboard_paste(char* text)
+{
+    std::string error;
+    if (!text) {
+        std::cerr << "mcrfpy.clipboard: a paste could not be read (out of memory)" << std::endl;
+        return;
+    }
+    if (!videoForQueries(&error) || !SDL_SetClipboardText(text)) {
+        if (error.empty()) error = SDL_GetError();
+        std::cerr << "mcrfpy.clipboard: a paste could not be stored: " << error << std::endl;
+    }
+    std::free(text);
+}
+#endif
 
 SDL_Window* sdl3::sdlWindowOf(Window& window) { return own(window).sdl(); }
 

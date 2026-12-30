@@ -371,8 +371,11 @@ private:
     McRogueFaceConfig config;
     bool cleaned_up = false;
 
-    // #153 - Headless simulation control
-    int simulation_time = 0;           // Simulated time in milliseconds (for headless mode)
+    // #153, #824 - THE simulation clock, in milliseconds: timers, their runtime argument,
+    // terminal blink and widget timing read it in both modes. Headless, step()/advance()
+    // move it; windowed, each frame moves it by its dt (advanceSimulationClock).
+    int simulation_time = 0;
+    double simulation_carry_ms = 0.0;  // #824: sub-ms rest of the live frames' dt, carried
     bool simulation_clock_paused = false;  // True when simulation is paused (waiting for step())
     
     // (#732 S5a: the scene transition, the game view and the coordinate mappings are per
@@ -390,6 +393,9 @@ private:
     // #397 - The one timer pass, shared by doFrame() and runSimFrame(): fires every due
     // timer (catching up once per elapsed interval, see Timer::test) and drops stopped ones.
     void testTimers(int now);
+
+    // #824 - a live frame advances simulation_time by its dt (carrying the sub-ms rest).
+    void advanceSimulationClock(float dt);
 
     // #396 - The single simulation-frame implementation shared by step() and advance().
     // ms is the exact integer millisecond advance applied to simulation_time; actual_dt
@@ -496,7 +502,10 @@ public:
     // automation synthesizes comes through here, in this order: noteKeyModifiers (held keys,
     // repeat, modifiers), filterDevInput (dev-tool hotkeys and console focus), noteGameKey
     // (what the game holds), then processEvent (translation into an InputEvent and dispatch)
-    // unless a dev tool took the event. injected: an automation event (#601), whose mouse
+    // unless a dev tool took the event. A FocusLost first releases every held key (#815,
+    // releaseHeldKeys), and the real release of such a key, arriving later, is dropped. A
+    // FocusLost, or a KeyReleased the platform made for it (from_focus_loss), first begins the
+    // focus loss (#821, beginFocusLoss). injected: an automation event (#601), whose mouse
     // position is already in game coordinates; a real window event's is in window pixels.
     void routeEvent(const mcrf::platform::RawEvent& event, bool injected, mcrf::WindowId window = 0);
 
@@ -619,6 +628,12 @@ private:
     // #613: a key event's effect on the game's held keys; `reached_game` is false when
     // filterDevInput() took it.
     void noteGameKey(mcrf::WindowInput& in, const mcrf::platform::RawEvent& event, bool reached_game);
+    // #815: on focus loss, a RELEASED for every key still held, each through routeEvent as a
+    // real release (so to the owner its PRESSED found): non-modifier keys first, then the
+    // modifiers; in rounds until nothing is held (a release's callback may press a key), at
+    // most 16 (then a RuntimeError through print_callback_error). False when a callback asked
+    // to exit (#557/#569): the rest are not delivered.
+    bool releaseHeldKeys(mcrf::WindowInput& in, bool injected);
     // Translate into an InputEvent and dispatch it.
     void processEvent(mcrf::WindowInput& in, const mcrf::platform::RawEvent& event, bool injected);
 
@@ -679,6 +694,10 @@ private:
     // #591: a GainedFocus/LostFocus reached processEvent. On a change, record it and run
     // window.on_focus / on_unfocus; an event that changes nothing calls nothing.
     void noteFocus(mcrf::EngineWindow& w, bool gained);
+    // #821: a focus loss has begun: window.focused reads False from here on, so every release
+    // the loss causes (the platform's key-ups ahead of the FocusLost, releaseHeldKeys, the
+    // capture's releases) is delivered unfocused; on_unfocus stays owed until noteFocus(false).
+    void beginFocusLoss(mcrf::EngineWindow& w);
     mcrf::Key console_key = mcrf::Key::Grave;
     mcrf::Key explorer_key = mcrf::Key::F4;
     mcrf::Key profiler_key = mcrf::Key::F3;

@@ -8,7 +8,7 @@ Usage:
     python3 tests/run_tests.py unit      # Run only unit tests
     python3 tests/run_tests.py -v        # Verbose output (show failure details)
     python3 tests/run_tests.py --checksums  # Show screenshot checksums
-    python3 tests/run_tests.py --timeout=30  # Custom timeout
+    python3 tests/run_tests.py --hang-limit=60  # End a test sooner (see "Hangs"; for a slow build, later)
     python3 tests/run_tests.py --sanitizer=asan   # Detect ASan/UBSan errors in output (or =tsan)
     python3 tests/run_tests.py --valgrind   # Run tests under Valgrind memcheck
     python3 tests/run_tests.py --exclude=packaging  # Run everything but one directory
@@ -24,6 +24,7 @@ everything a test writes lands in the worker's own directory) with a private TMP
 tests/packaging/ stays serial, after the parallel phase (SERIAL_DIRS): the tests there package
 the build under test (BUILD_DIR; MCRF_WINDOWS_BUILD_DIR for Windows, MCRF_WEB_BUILD_DIR for the
 web), write into it and into the shared dist/ directory.
+SERIAL_TESTS is the same phase for single tests that need a CPU to themselves.
 With -j 1 (the default) nothing changes: tests run one at a time in BUILD_DIR on whatever
 DISPLAY the caller provides (e.g. an outer xvfb-run).
 
@@ -32,7 +33,22 @@ Environment variables:
     MCRF_WINDOWS_BUILD_DIR  Windows build the packaging tests package (default: ../build-windows)
     MCRF_WEB_BUILD_DIR      Web (game-shell) build the web packaging tests package (default: ../build-wasm-game)
     MCRF_LIB_DIR            Library directory for LD_LIBRARY_PATH (default: ../__lib)
-    MCRF_TIMEOUT_MULTIPLIER Multiply per-test timeout (default: 1, use 50 for valgrind)
+
+Hangs (#833): a test passes or fails on what it did, never on how long it took. There is no
+per-test time budget; a limit exists only to end a test that would never end, and is reported as
+HANG with the processes it left, not as FAIL. hang_watch.py judges it, for the test and every
+process it started, in two ways:
+  * blocked: for BLOCKED_SECONDS nothing in it ran, waited for a CPU or was in disk wait. That is
+    a deadlock, or a wait for something that never comes. A slow test always wants the CPU.
+  * running for ever (a busy loop, or a frame loop nothing ends): its OWN time passed
+    --hang-limit. Own time is elapsed time less the time it was ready to run and the machine had
+    no CPU for it, which the kernel counts per thread. On a machine so busy that a test gets a
+    tenth of a CPU, it has about ten times as long. The limit is some ten times the slowest test.
+Why not CPU time alone: a frame loop that idles at 60 Hz would take hours to use up any amount
+of it, and a deadlock would never. Why not elapsed time alone: it makes the verdict depend on
+what else the machine is doing, which is what this replaces.
+A test does not time out its child processes (this sees them too). A test that waits for
+something it can name, and wants to say so when it never comes, gives it 300 s (README.md).
 """
 import os
 import subprocess
@@ -46,6 +62,8 @@ import signal
 import threading
 import queue
 from pathlib import Path
+
+import hang_watch
 
 # Configuration — respect environment overrides for debug/sanitizer builds
 TESTS_DIR = Path(__file__).parent
@@ -62,7 +80,7 @@ WINDOWS_EXE = os.path.relpath(WINDOWS_BUILD_DIR / "mcrogueface.exe", TESTS_DIR.p
 WEB_BUILD_DIR = Path(os.environ.get('MCRF_WEB_BUILD_DIR') or TESTS_DIR.parent / "build-wasm-game").resolve()
 os.environ['MCRF_WEB_BUILD_DIR'] = str(WEB_BUILD_DIR)
 WEB_WASM = os.path.relpath(WEB_BUILD_DIR / "mcrogueface.wasm", TESTS_DIR.parent.resolve())
-DEFAULT_TIMEOUT = 10  # seconds per test
+HANG_LIMIT = 900  # seconds of a test's own time ("Hangs" above); no test is near it
 
 # Sanitizer error patterns to scan for in stderr
 SANITIZER_PATTERNS = [
@@ -94,11 +112,9 @@ SNIPPET_HARNESS = 'tests/snippets/_harness.py'
 # showcase and screenshot scripts). #374: tests/demo/standalone/ is the opposite: every
 # *.py there is a gated demo, run with tests/demo/_harness.py chained as a second
 # --exec (they wait for ESC, which never comes headless). Adding a file adds a test.
-# Demos render, so they need a longer timeout than a unit test.
 DEMO_SMOKE_TESTS = ['demo_main.py']
 DEMO_STANDALONE_DIR = 'standalone'
 DEMO_HARNESS = 'tests/demo/_harness.py'
-DEMO_TIMEOUT = 60  # seconds
 
 # Directories that never run concurrently with anything (-j N): after the parallel phase,
 # one at a time, in BUILD_DIR itself. tests/packaging/ runs tools/package.sh, which packages
@@ -106,11 +122,11 @@ DEMO_TIMEOUT = 60  # seconds
 # the same tests also build tarballs and probe them, which is the heaviest I/O in the suite.
 SERIAL_DIRS = ('packaging',)
 
-# Single tests that run in the serial phase too. They measure audio playback against the wall
-# clock, and SDL's dummy audio driver (the suite's, run_entry) paces itself with timer sleeps: on
-# a machine the parallel phase keeps busy its thread falls behind and the ratios fail (seen in
-# `make release` for 0.7.0-preview.1 at load 7-9; each passes alone).
-SERIAL_TESTS = ('unit/music_duration_position_test.py', 'unit/sound_pitch_live_test.py')
+# Single tests that run in the serial phase too: {"dir/name.py": why}. Only for a test that cannot
+# be right without a minimum of CPU or a device that keeps real time, and only after trying to
+# compare against a quantity on the same clock instead. None needs it now: the two audio tests
+# that were here clock their own audio device (unit/_audio_pipe.py).
+SERIAL_TESTS = {}
 
 
 def runs_serially(e):
@@ -132,9 +148,7 @@ XVFB_SCREEN = '1280x1024x24'  # xvfb-run's default
 # still import and USE the networking/async modules (socket/ssl/asyncio/selectors)
 # that docs/CLAUDE.md promise ship in the "full" preset. Nothing previously verified
 # that the shipped, filtered interpreter -- as opposed to the dev tree's __lib/ --
-# actually works. Building the tarball + running the packaged binary several times
-# is much slower than a unit test, so it gets its own generous timeout.
-PACKAGING_TIMEOUT = 180  # seconds
+# actually works.
 
 # Tests whose inputs are NOT in git: docs generated by tools/generate_all_docs.sh, and
 # other builds (Windows, ASan). On a fresh clone these cannot pass, so the runner reports
@@ -171,80 +185,36 @@ EXTERNAL_INPUTS = {
 }
 
 
-# Tests that legitimately run 6-13 s (subprocess `deps` installs, many screenshots) and so
-# sit on the 10 s default's edge: they pass alone and time out under suite load (#513).
-# Timeouts here are a per-test budget, not a flake mask: each is still bounded.
-SLOW_TESTS = {
-    "integration/tray_test.py": 60,  # 10 s alone: 8 windowed child engines loading GTK (#732 S4a)
-    "regression/issue_724_api_server_actions_test.py": 60,  # 7 s alone: deadlines, slow-client and stop scenarios
-    "regression/issue_724_api_server_access_test.py": 30,   # 2.5 s alone: real server, ~250 requests
-    "regression/issue_478_caption_baseline_test.py": 40,  # 2 s alone, 12 s at load 23 even after the PNG crop
-    "regression/issue_566_windows_freetype_test.py": 180,  # starts a Wine engine (cold wineserver: ~20 s)
-    "regression/issue_605_windows_utf8_argv_test.py": 180,  # 4 Wine engines (cold wineserver: ~20 s)
-    "regression/issue_676_exec_with_positional_test.py": 40,  # 9 child engines; 20 s hang detector each
-    "regression/issue_677_headless_script_return_test.py": 90,  # 16 child engines + 4 that must stay up 2 s
-    # 5-7 s alone (software-rendered screenshots; llvmpipe uses every core), 10-15 s with
-    # several engines rendering at once under -j N.
-    "regression/issue_536_visible_chunk_range_test.py": 40,
-    "regression/issue_671_mesh_layer_texture_test.py": 40,  # 4 s alone; timed out at 10 s under -j 8
-    "regression/issue_737_depth_bias_test.py": 90,  # 14 s alone: 180 3D shots (5 sweeps x 18 angles x 2)
-    "integration/window_style_x11_test.py": 40,  # 1.5 s alone: 6 windowed children on a private Xvfb (#732)
-    "integration/window_style_wm_test.py": 60,   # 1 s alone: marco, picom and xlogo started and stopped (#732)
-    "integration/windows_guide_recipes_test.py": 40,  # 1 s alone: a windowed child dragged by XTEST (#732)
-    "integration/cookbook_desktop_demos_x11_test.py": 40,  # 3 s alone: 2 windowed launchers, picom, GTK (#732)
-    "regression/issue_427_layer_edit_under_cache_test.py": 40,
-    "regression/issue_446_entity_collection_dirty_test.py": 40,
-    "regression/issue_539_chunk_vertex_array_test.py": 40,
-    "regression/issue_578_from_font_cell_clip_test.py": 40,  # 5 s alone; timed out at 10 s under -j 8
-    "regression/issue_529_first_frame_screenshot_test.py": 120,  # 20 child engines, half windowed: 19 s idle, ~55 s with all 8 cores busy
-    "integration/guide_3d_recipes_test.py": 60,  # every 3D guide snippet with pixel checks: 9 s alone
-    "unit/animated_model_test.py": 40,  # 14 screenshots decoded in Python: 5 s alone
-    "regression/issue_606_windowed_3d_screenshot_test.py": 60,  # windowed child engines; 6 s alone, >10 s under a parallel suite
-    "regression/issue_585_headless_3d_screenshot_test.py": 40,  # headless child engines plus a no-display probe
-    "unit/terrain_chunk_cull_parity_test.py": 90,  # ~250 3D screenshots: 25 s alone on software GL
-    "unit/model3d_draw_state_leak_pixel_test.py": 40,  # ~70 3D screenshots: 6.5 s alone
-    "regression/issue_692_bounds_hit_draw_test.py": 120,  # ~every drawable x rotation x origin with screenshots: 28 s alone
-    "regression/issue_692_origin_anchor_test.py": 40,  # ~50 screenshots decoded in Python: 10 s alone
-    # Debug build (x3): 10-24 s in passing CI runs, so the 30 s budget timed both out
-    # when other runs shared the cluster (CI runs 91, 95, 2026-12-04).
-    "regression/issue_421_frame_pointer_test.py": 40,
-    "regression/issue_608_placeholder_cube_texture_test.py": 40,
-    # 5-19 s in passing build-and-test runs (x2: 20 s budget); timed out in CI runs 89, 101.
-    "unit/snippet_tools_test.py": 40,
-    "regression/issue_581_exec_failure_exit_test.py": 40,  # 13 child engines (2 s); 20 s hang detector each
-    "regression/issue_584_screenshot_flag_exit_test.py": 40,  # 11 child engines that render (5 s)
-    # Two windowed children, each with a 30 s window-search/hang detector that must be able
-    # to fire before this timeout does (it is scaled by the same multiplier).
-    "regression/issue_601_real_pointer_mapping_test.py": 70,
-    "regression/issue_601_shader_mouse_uniform_test.py": 30,   # 4.4 s alone; times out at 10 s under -j
-    "integration/mcrf_project_test.py": 40,
-    # Every entry of the default game's menu, launched, drawn and left (#720): 13 s alone.
-    "integration/cookbook_launcher_test.py": 120,
-    "integration/cookbook_demos_test.py": 60,
-    "integration/cookbook_audio_test.py": 120,           # a child engine with audio on
-    "integration/cookbook_demos_standalone_test.py": 120, # 13 child engines that render
-    "integration/demo_scripts_smoke_test.py": 240,  # ~30 child engines that render, each with a 45 s hang detector
-    # Near the 10 s limit with the machine to themselves (procgen_interactive 11 s,
-    # uicaption_visual 8.5 s on arecibo), so any contention timed them out (CI 1997/1998).
-    "unit/procgen_interactive_test.py": 40,
-    "unit/test_uicaption_visual.py": 40,
-    "regression/issue_402_observe_fov_isolation_test.py": 40,  # its loop deadlines scale too
-    "integration/issue_509_deps_keeps_foreign_venv_test.py": 40,
-    "integration/issue_517_console_scripts_test.py": 40,
-    "integration/venv_pip_end_to_end_test.py": 90,
-    "regression/issue_505_python_mode_test.py": 40,
-    # FrameLock tests (#535): each runs in well under a second, but its hang detector
-    # (30 s, or 20 s per child process) must be able to fire, and say "deadlock/hang",
-    # before the runner's own timeout does. The tests scale their detectors by the same
-    # MCRF_TIMEOUT_MULTIPLIER this table is multiplied by.
-    "regression/issue_410_framelock_readmission_test.py": 120,
-    "integration/frame_lock_hold_ordering_test.py": 120,
-    "integration/frame_lock_stress_test.py": 120,
-    "integration/frame_lock_soak_test.py": 120,
-    "packaging/venv_packaged_test.py": 240,
-    "packaging/issue_525_linux_closure_packaged_test.py": 240,  # builds the package (170s cap)
-    "packaging/issue_703_stale_build_scripts_test.py": 60,  # cmake --build may reconfigure first
-}
+# The slowest tests of a parallel run, slowest first: scheduling only, so that one of them does not
+# start last and set the wall time. Nothing depends on it; refresh it from a run's own timings.
+START_FIRST = (
+    "regression/issue_792_align_origin_test.py",
+    "regression/issue_692_bounds_hit_draw_test.py",
+    "unit/terrain_chunk_cull_parity_test.py",
+    "regression/issue_529_first_frame_screenshot_test.py",
+    "regression/issue_812_children_turn_test.py",
+    "regression/issue_737_depth_bias_test.py",
+    "integration/guide_3d_recipes_test.py",
+    "integration/issue_509_deps_keeps_foreign_venv_test.py",
+    "regression/issue_692_origin_anchor_test.py",
+    "integration/demo_scripts_smoke_test.py",
+    "regression/issue_692_verify_items_test.py",
+    "regression/issue_584_screenshot_flag_exit_test.py",
+    "regression/issue_812_global_bounds_test.py",
+    "unit/entity3d_material_cell_test.py",
+    "regression/issue_606_windowed_3d_screenshot_test.py",
+    "regression/issue_677_headless_script_return_test.py",
+    "regression/issue_446_entity_collection_dirty_test.py",
+    "unit/model3d_draw_state_leak_pixel_test.py",
+    "regression/issue_427_layer_edit_under_cache_test.py",
+    "regression/issue_557_callback_sys_exit_test.py",
+    "integration/cookbook_demos_standalone_test.py",
+    "regression/issue_505_interpreter_flags_test.py",
+    "integration/issue_517_console_scripts_test.py",
+    "regression/issue_505_virtual_env_ignored_test.py",
+    "unit/grid_layer_offset_test.py",
+)
+
 
 # Tests that do not fit one sanitizer variant (`--sanitizer=asan` for make asan-test,
 # `--sanitizer=tsan` for make tsan-test): the test, not the engine, is what the instrumented
@@ -268,7 +238,7 @@ SANITIZER_SKIPS = {
         "integration/issue_517_console_scripts_test.py": _SAN_DEPS,
         "integration/issue_509_deps_keeps_foreign_venv_test.py": _SAN_DEPS,
         "unit/grid_observe_mask_test.py": "RSS-growth budget (4 MB over 5000 projections); ASan's quarantine grows RSS by ~200 MB",
-        "regression/issue_421_frame_pointer_test.py": "times out (50 s) under ASan; it measures Release frame pointers, not memory safety",
+        "regression/issue_421_frame_pointer_test.py": "measures Release frame pointers, not memory safety",
     },
     "tsan": {},
 }
@@ -348,6 +318,9 @@ YELLOW = '\033[93m'
 RESET = '\033[0m'
 BOLD = '\033[1m'
 
+# A test's verdict
+PASS, FAIL, HANG = 'PASS', 'FAIL', 'HANG'
+
 def get_screenshot_checksum(cwd):
     """Get checksums of test-generated PNG files in the test's working directory."""
     checksums = {}
@@ -365,10 +338,11 @@ def check_sanitizer_output(output):
             errors.extend(matches)
     return errors
 
-def run_test(test_path, verbose=False, timeout=DEFAULT_TIMEOUT,
+def run_test(test_path, verbose=False, hang_limit=HANG_LIMIT,
              sanitizer_mode=False, valgrind_mode=False, cwd=None, extra_env=None):
-    """Run a single test and return (passed, duration, output, sanitizer_errors).
+    """Run a single test and return (verdict, duration, output, sanitizer_errors).
 
+    verdict: PASS, FAIL or HANG (hang_watch.py ended it).
     cwd: the engine's working directory (default BUILD_DIR; a parallel worker passes its own).
     extra_env: environment overrides on top of this process's (a parallel worker's DISPLAY).
     """
@@ -422,17 +396,12 @@ def run_test(test_path, verbose=False, timeout=DEFAULT_TIMEOUT,
         cmd.extend(['--exec', str(TESTS_DIR.parent / DEMO_HARNESS)])
 
     try:
-        result = subprocess.run(
-            cmd,
-            capture_output=True,
-            text=True,
-            timeout=timeout,
-            cwd=str(cwd),
-            env=env
-        )
+        returncode, stdout, stderr, hung = hang_watch.run(cmd, hang_limit, cwd=str(cwd), env=env)
         duration = time.time() - start
-        passed = result.returncode == 0
-        output = result.stdout + result.stderr
+        passed = returncode == 0
+        output = stdout + stderr
+        if hung:
+            return HANG, duration, f"HANG: {hung}\nIts output until then:\n{output}", []
 
         # An uncaught exception is never a pass. Exit code alone was not enough:
         # a script that raised during setup registered no timers, was auto-exited 0
@@ -454,7 +423,7 @@ def run_test(test_path, verbose=False, timeout=DEFAULT_TIMEOUT,
 
         # Check valgrind results
         if valgrind_mode:
-            if result.returncode == 42:
+            if returncode == 42:
                 passed = False
                 if valgrind_log and valgrind_log.exists():
                     vg_output = valgrind_log.read_text()
@@ -466,12 +435,10 @@ def run_test(test_path, verbose=False, timeout=DEFAULT_TIMEOUT,
                     output += f"\n--- Valgrind log: {valgrind_log} ---\n"
                     output += '\n'.join(error_lines)
 
-        return passed, duration, output, sanitizer_errors
+        return (PASS if passed else FAIL), duration, output, sanitizer_errors
 
-    except subprocess.TimeoutExpired:
-        return False, timeout, "TIMEOUT", []
     except Exception as e:
-        return False, 0, str(e), []
+        return FAIL, 0, f"runner error: {e!r}", []
 
 def find_tests(directory):
     """Find all test files in a directory."""
@@ -486,14 +453,14 @@ def find_tests(directory):
     return sorted(p for p in test_dir.glob("*.py") if not p.name.startswith('_'))
 
 class Entry:
-    """One test: what to run, its budget, and (once known) how it went."""
-    __slots__ = ('dir', 'path', 'name', 'timeout', 'skip', 'skip_is_fail', 'result', 'cwd')
+    """One test: what to run, and (once known) how it went."""
+    __slots__ = ('dir', 'path', 'name', 'skip', 'skip_is_fail', 'result', 'cwd')
 
-    def __init__(self, test_dir, path, timeout):
-        self.dir, self.path, self.name, self.timeout = test_dir, path, path.name, timeout
+    def __init__(self, test_dir, path):
+        self.dir, self.path, self.name = test_dir, path, path.name
         self.skip = None           # note, if this test is not run
         self.skip_is_fail = False  # --no-skip: the skip is a failure
-        self.result = None         # (passed, duration, output, san_errors, checksum_str)
+        self.result = None         # (verdict, duration, output, san_errors, checksum_str)
         self.cwd = None
 
     @property
@@ -501,23 +468,13 @@ class Entry:
         return f"{self.dir}/{self.name}"
 
 
-def plan_tests(dirs_to_test, effective_timeout, timeout_multiplier, no_skip,
-               sanitizer_mode, sanitizer_variant, abiflags=''):
-    """Every selected test, in (directory order, name order), with budgets and skips decided."""
+def plan_tests(dirs_to_test, no_skip, sanitizer_mode, sanitizer_variant, abiflags=''):
+    """Every selected test, in (directory order, name order), with skips decided."""
     entries = []
     for test_dir in dirs_to_test:
         for test_path in find_tests(test_dir):
             test_name = test_path.name
-            # Demos render several scenes; they need more headroom than a unit test.
-            if test_dir == 'demo':
-                test_timeout = DEMO_TIMEOUT * timeout_multiplier
-            elif test_dir == 'packaging':
-                test_timeout = PACKAGING_TIMEOUT * timeout_multiplier
-            else:
-                test_timeout = effective_timeout
-                if f"{test_dir}/{test_name}" in SLOW_TESTS:
-                    test_timeout = max(test_timeout, SLOW_TESTS[f"{test_dir}/{test_name}"] * timeout_multiplier)
-            e = Entry(test_dir, test_path, test_timeout)
+            e = Entry(test_dir, test_path)
             missing, reason = missing_external_inputs(test_dir, test_name)
             hooks_missing, hooks_reason = needs_test_hooks(test_path)
             if missing:
@@ -548,8 +505,9 @@ def format_line(e, verbose):
         if e.skip_is_fail:
             return [f"  {RED}FAIL{RESET} {e.name} (--no-skip: {e.skip})"]
         return [f"  {YELLOW}SKIP{RESET} {e.name} ({e.skip})"]
-    passed, duration, output, san_errors, checksum_str = e.result
-    status = f"{GREEN}PASS{RESET}" if passed else f"{RED}FAIL{RESET}"
+    verdict, duration, output, san_errors, checksum_str = e.result
+    passed = verdict == PASS
+    status = f"{GREEN if passed else RED}{verdict}{RESET}"
     san_str = f" {RED}[SANITIZER]{RESET}" if san_errors else ""
     lines = [f"  {status} {e.name} ({duration:.2f}s){checksum_str}{san_str}"]
     if verbose and not passed:
@@ -643,15 +601,16 @@ def main():
     ap = argparse.ArgumentParser(
         prog='run_tests.py', description="McRogueFace test runner: runs the headless test suite.",
         epilog="Environment: MCRF_BUILD_DIR (build directory), MCRF_LIB_DIR (libraries), "
-               "MCRF_TIMEOUT_MULTIPLIER (scale every timeout).")
+               "MCRF_WINDOWS_BUILD_DIR, MCRF_WEB_BUILD_DIR (what the packaging tests package).")
     ap.add_argument('dirs', nargs='*', metavar='DIR',
                     help=f"test directories to run (default: all of {', '.join(TEST_DIRS)})")
     ap.add_argument('-v', '--verbose', action='store_true', help="show failure details")
     ap.add_argument('--junit', metavar='PATH', default=None,
                     help="also write the results as JUnit XML to PATH")
     ap.add_argument('--checksums', action='store_true', help="show screenshot checksums")
-    ap.add_argument('--timeout', type=int, default=DEFAULT_TIMEOUT, metavar='N',
-                    help=f"per-test timeout in seconds (default {DEFAULT_TIMEOUT})")
+    ap.add_argument('--hang-limit', type=float, default=HANG_LIMIT, metavar='N',
+                    help="end a test, as a HANG, after N seconds of its own time, waiting for a CPU "
+                         f"not counted (default {HANG_LIMIT}; raise it for a build that is far slower)")
     ap.add_argument('--sanitizer', nargs='?', const='', default=None, metavar='asan|tsan',
                     help="detect sanitizer errors in output")
     ap.add_argument('--valgrind', action='store_true', help="run tests under Valgrind memcheck")
@@ -686,9 +645,14 @@ def main():
         ap.error("-j needs at least 1")
     jobs = args.jobs
 
-    # Apply timeout multiplier from environment
-    timeout_multiplier = float(os.environ.get('MCRF_TIMEOUT_MULTIPLIER', '1'))
-    effective_timeout = args.timeout * timeout_multiplier
+    unsupported = hang_watch.check_supported()
+    if unsupported:
+        print(f"{RED}{unsupported}{RESET}")
+        sys.exit(2)
+    stale = sorted(k for k in list(SERIAL_TESTS) + list(START_FIRST) if not (TESTS_DIR / k).is_file())
+    if stale:
+        print(f"{RED}SERIAL_TESTS / START_FIRST name tests that do not exist (renamed?): {', '.join(stale)}{RESET}")
+        sys.exit(2)
 
     # --exclude=a,b -- drop whole directories from this run.
     #
@@ -720,8 +684,7 @@ def main():
         print(f"{RED}No engine at {MCROGUEFACE}: build one (make) or set MCRF_BUILD_DIR{RESET}")
         sys.exit(2)
 
-    entries = plan_tests(dirs_to_test, effective_timeout, timeout_multiplier, args.no_skip,
-                         sanitizer_mode, sanitizer_variant, engine_abiflags())
+    entries = plan_tests(dirs_to_test, args.no_skip, sanitizer_mode, sanitizer_variant, engine_abiflags())
     if args.shard:
         idx, n = args.shard
         chosen = {e.key for pos, e in enumerate(sorted(entries, key=lambda e: e.key)) if pos % n == idx - 1}
@@ -736,9 +699,9 @@ def main():
 
     print(f"{BOLD}McRogueFace Test Runner{RESET}{mode_str}")
     print(f"Build: {BUILD_DIR}")
-    print(f"Testing: {', '.join(dirs_to_test)} (timeout: {effective_timeout:.0f}s)")
+    print(f"Testing: {', '.join(dirs_to_test)} (hang limit: {args.hang_limit:.0f}s of own time)")
     if jobs > 1:
-        print(f"Jobs: {jobs} (private Xvfb each; serial afterwards: {', '.join(SERIAL_DIRS + SERIAL_TESTS)})")
+        print(f"Jobs: {jobs} (private Xvfb each; serial afterwards: {', '.join([*SERIAL_DIRS, *SERIAL_TESTS])})")
     if args.shard:
         print(f"Shard: {args.shard[0]}/{args.shard[1]} ({len(entries)} tests)")
     print("=" * 60)
@@ -749,15 +712,15 @@ def main():
 
     def run_entry(e, cwd, extra_env):
         e.cwd = cwd
-        passed, duration, output, san_errors = run_test(
-            e.path, verbose, e.timeout, sanitizer_mode=sanitizer_mode,
+        verdict, duration, output, san_errors = run_test(
+            e.path, verbose, args.hang_limit, sanitizer_mode=sanitizer_mode,
             valgrind_mode=valgrind_mode, cwd=cwd, extra_env=extra_env)
         checksum_str = ""
         if show_checksums:
             checksums = get_screenshot_checksum(cwd)
             if checksums:
                 checksum_str = f" [{', '.join(f'{k}:{v}' for k,v in checksums.items())}]"
-        e.result = (passed, duration, output, san_errors, checksum_str)
+        e.result = (verdict, duration, output, san_errors, checksum_str)
 
     def emit_group(test_dir):
         print(f"\n{BOLD}{test_dir}/{RESET} ({len(by_dir[test_dir])} tests)")
@@ -793,9 +756,8 @@ def main():
                 workdirs.append(make_worker_dir(k))
 
             parallel = [e for e in entries if e.skip is None and not runs_serially(e)]
-            # Longest budgets first, so a 120 s test does not start last and set the wall time.
             work = queue.Queue()
-            for e in sorted(parallel, key=lambda e: -e.timeout):
+            for e in sorted(parallel, key=lambda e: START_FIRST.index(e.key) if e.key in START_FIRST else len(START_FIRST)):
                 work.put(e)
             finished = queue.Queue()
 
@@ -809,7 +771,7 @@ def main():
                     try:
                         run_entry(e, workdirs[k], env)
                     except BaseException as exc:  # a runner bug: report it, never hang the collector
-                        e.result = (False, 0, f"runner error: {exc!r}", [], "")
+                        e.result = (FAIL, 0, f"runner error: {exc!r}", [], "")
                     finished.put(e)
 
             threads = [threading.Thread(target=worker, args=(k,), daemon=True) for k in range(jobs)]
@@ -838,6 +800,7 @@ def main():
             flush_ready()
         finally:
             stop.set()
+            hang_watch.kill_all()    # nothing is running unless this is an early exit
             signal.signal(signal.SIGTERM, old_term)
             stop_xvfb(xvfbs)
             for d in workdirs:
@@ -845,7 +808,7 @@ def main():
     wall = time.time() - wall_start
 
     # Summary, from the entries in plan order (so it is the same however the run interleaved)
-    results = {'pass': 0, 'fail': 0, 'skip': 0, 'total_time': 0}
+    results = {'pass': 0, 'fail': 0, 'hang': 0, 'skip': 0, 'total_time': 0}
     failures = []
     skipped = []
     for e in entries:
@@ -857,12 +820,13 @@ def main():
                 results['skip'] += 1
                 skipped.append((e.dir, e.name, e.skip))
             continue
-        passed, duration, output, san_errors, _ = e.result
+        verdict, duration, output, san_errors, _ = e.result
         results['total_time'] += duration
-        if passed:
+        if verdict == PASS:
             results['pass'] += 1
         else:
             results['fail'] += 1
+            results['hang'] += verdict == HANG
             failures.append((e.dir, e.name, output, san_errors))
 
     print("\n" + "=" * 60)
@@ -870,7 +834,8 @@ def main():
     pass_rate = (results['pass'] / total * 100) if total > 0 else 0
 
     skip_str = f", {results['skip']} skipped" if results['skip'] else ""
-    print(f"{BOLD}Results:{RESET} {results['pass']}/{total} passed ({pass_rate:.1f}%){skip_str}")
+    hang_str = f", {RED}{results['hang']} hung{RESET}" if results['hang'] else ""
+    print(f"{BOLD}Results:{RESET} {results['pass']}/{total} passed ({pass_rate:.1f}%){hang_str}{skip_str}")
     print(f"{BOLD}Time:{RESET} {results['total_time']:.2f}s")
     if jobs > 1:
         print(f"{BOLD}Wall:{RESET} {wall:.2f}s ({jobs} jobs)")
@@ -903,7 +868,8 @@ def main():
                 cases.append((e.dir, e.name, 0.0, 'fail' if e.skip_is_fail else 'skip',
                               f"--no-skip: {e.skip}" if e.skip_is_fail else e.skip))
                 continue
-            passed, duration, output, san_errors, _ = e.result
+            verdict, duration, output, san_errors, _ = e.result
+            passed = verdict == PASS
             detail = '' if passed else '\n'.join(san_errors[:3] + [output])
             cases.append((e.dir, e.name, duration, 'pass' if passed else 'fail', detail))
         from junit_report import write_junit

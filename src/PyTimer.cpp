@@ -7,18 +7,13 @@
 #include "McRFPy_Doc.h"
 #include <sstream>
 
-// #383: A timer's epoch must come from the SAME clock that ticks it. In headless mode
-// that is GameEngine::simulation_time -- the deterministic clock step() advances
-// explicitly -- NOT runtime, which is an mcrf::Clock reading wall time. step() tests
-// timers against simulation_time; if a timer stamps its epoch from wall time, the two
-// clocks are in unrelated frames and the first fire depends on process-startup timing,
-// making headless replay nondeterministic. Windowed mode has no step() and keeps using
-// runtime.
+// #383: A timer's epoch must come from the SAME clock that ticks it: GameEngine's
+// simulation_time, in both modes (#824). Headless step()/advance() move it; windowed,
+// each frame moves it by its dt. Never runtime (wall time since startup): stamped from
+// it, the first fire would depend on process-startup timing.
 static int timer_now() {
     if (!Resources::game) return 0;
-    return Resources::game->isHeadless()
-        ? Resources::game->getSimulationTime()
-        : Resources::game->runtime.elapsedMilliseconds();
+    return Resources::game->getSimulationTime();
 }
 
 PyObject* PyTimer::repr(PyObject* self) {

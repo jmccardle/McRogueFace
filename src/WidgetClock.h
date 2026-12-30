@@ -2,8 +2,8 @@
 // #730 (plan-730 §6.2): the native widgets' clock. A widget that needs time (a hovered button
 // counting down to its tooltip) derives from mcrf::ClockClient and calls startTicking() while it
 // does; GameEngine calls WidgetClock::tickAll(now_ms) once per frame, beside
-// TerminalLayer::tickAll, on the same clock (the timers' clock: simulation_time headless, so
-// mcrfpy.step() drives it deterministically). Free while nobody ticks.
+// TerminalLayer::tickAll, on the same clock (the timers' clock, simulation_time, so
+// mcrfpy.step() drives it deterministically headless; #824). Free while nobody ticks.
 //
 // Presentation timing only: no input is ever interpreted by time (decision D4). It is the
 // overlay's replacement for a Timer (overlay code never creates one): it runs no Python and

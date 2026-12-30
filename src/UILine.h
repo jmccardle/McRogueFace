@@ -55,16 +55,16 @@ public:
     mcrf::Vector2f getStart() const { return start_pos; }
     // A line's pos is its midpoint (#426): moving an endpoint moves pos, and assigning
     // pos translates both endpoints.
-    void setStart(mcrf::Vector2f pos) { start_pos = pos; position = (start_pos + end_pos) / 2.0f; vertices_dirty = true; }
+    void setStart(mcrf::Vector2f pos) { start_pos = pos; position = (start_pos + end_pos) / 2.0f; vertices_dirty = true; layoutChanged(); }  // #820
 
     mcrf::Vector2f getEnd() const { return end_pos; }
-    void setEnd(mcrf::Vector2f pos) { end_pos = pos; position = (start_pos + end_pos) / 2.0f; vertices_dirty = true; }
+    void setEnd(mcrf::Vector2f pos) { end_pos = pos; position = (start_pos + end_pos) / 2.0f; vertices_dirty = true; layoutChanged(); }  // #820
 
     mcrf::Color getColor() const { return color; }
     void setColor(mcrf::Color c) { color = c; vertices_dirty = true; }
 
     float getThickness() const { return thickness; }
-    void setThickness(float t) { thickness = t; vertices_dirty = true; }
+    void setThickness(float t) { thickness = t; vertices_dirty = true; layoutChanged(); }  // #820
 
     // Geometry (#692): local (0, 0) is the midpoint (pos); the shape is the drawn quad,
     // the segment widened by thickness / 2 on each side
@@ -72,6 +72,7 @@ public:
     bool containsLocal(mcrf::Vector2f local) const override;
     mcrf::FloatRect layoutBounds() const override;   // the quad's box in parent space, unrotated
     mcrf::FloatRect drawnBounds() const override;    // the box of the quad's drawn corners
+    mcrf::FloatRect boundsUnder(const mcrf::render::Affine2D& m) const override;   // #812: the quad's corners
     // The quad's corners (start+perp, end+perp, end-perp, start-perp), in local space
     void localQuad(mcrf::Vector2f out[4]) const;
     void move(float dx, float dy) override;
@@ -149,7 +150,8 @@ namespace mcrfpydef {
             "    align (Alignment): Alignment relative to parent. Default: None\n"
             "    margin (float): Margin from parent edge when aligned. Default: 0\n"
             "    horiz_margin (float): Horizontal margin override. Default: 0 (use margin)\n"
-            "    vert_margin (float): Vertical margin override. Default: 0 (use margin)\n\n"
+            "    vert_margin (float): Vertical margin override. Default: 0 (use margin)\n"
+            MCRF_KWARG_PARENT "\n"
             "Attributes:\n"
             "    start (Vector): Starting point\n"
             "    end (Vector): Ending point\n"

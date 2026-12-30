@@ -706,6 +706,123 @@ def _dev_console(page):
                        f"below it blue: {below_blue}")
 
 
+# #680: mcrfpy.clipboard is the browser's clipboard. The run's browser context grants
+# clipboard-read and clipboard-write, so the page can read and fill the real clipboard with
+# navigator.clipboard. Checked: (1) clipboard.set() text reaches navigator.clipboard; (2) a real
+# Ctrl+A, Ctrl+C in a TextArea (the native widgets' copy, the path of the dev console's copy
+# button: C++ mcrf::clipboard::set from an input event the engine runs in a later frame) does
+# too; (3) text put on the clipboard outside the game is what clipboard.get() returns in the
+# on_key of the Ctrl+V press that pastes it (the DOM paste lands before the frame delivers the
+# key), and the TextArea pastes it; (4) a paste into another element of the page is the page's,
+# never the game's; (5) a write the browser refuses is printed on stderr (the page's console),
+# and set() has still stored the text.
+CLIPBOARD_SCENE_SRC = (
+    "import mcrfpy\n"
+    "_cl = mcrfpy.Scene('clipboard680')\n"
+    "_cl.children.append(mcrfpy.Frame(pos=(0, 0), size=(1024, 768),"
+    " fill_color=mcrfpy.Color(0, 0, 255)))\n"
+    "_cl_ta = mcrfpy.TextArea(pos=(100, 300), size=(400, 150), text='copy me 680 \\u2713')\n"
+    "_cl.children.append(_cl_ta)\n"
+    "_cl_v = []\n"
+    "def _cl_key(k, a):\n"
+    "    if k == mcrfpy.Key.V and a == mcrfpy.InputState.PRESSED:\n"
+    "        _cl_v.append(mcrfpy.clipboard.get())\n"
+    "_cl.on_key = _cl_key\n"
+    "mcrfpy.current_scene = _cl\n"
+)
+
+
+def _browser_clipboard(page):
+    return page.evaluate("() => navigator.clipboard.readText()")
+
+
+def _wait_browser_clipboard(page, want, timeout_ms=5000):
+    """writeText() settles after the frame that called it: poll, bounded. (Not
+    wait_for_function: it takes the Promise an async predicate returns as a truthy value.)"""
+    deadline = time.monotonic() + timeout_ms / 1000
+    while True:
+        if _browser_clipboard(page) == want:
+            return True
+        if time.monotonic() > deadline:
+            return False
+        page.wait_for_timeout(50)
+
+
+def t_clipboard_browser(page):
+    return with_scene_viewport(page, lambda: _clipboard_browser(page))
+
+
+def _clipboard_browser(page):
+    out = rp(page, CLIPBOARD_SCENE_SRC)
+    if out.strip():
+        return _expect(False, f"building the scene printed/raised: {out!r}")
+    bad = []
+    # (1) set() from Python.
+    want = "set 680 \u2713 \u00e9"
+    rp(page, f"mcrfpy.clipboard.set({want!r})")
+    if not _wait_browser_clipboard(page, want):
+        bad.append(f"clipboard.set({want!r}): the browser clipboard holds {_browser_clipboard(page)!r}")
+    old_css = page.evaluate("""() => {
+        const c = Module.canvas, old = c.style.cssText;
+        c.style.cssText = `position: fixed; left: 0; top: 0; z-index: 2147483647;
+            width: ${c.width}px; height: ${c.height}px; margin: 0; padding: 0; border: 0`;
+        return old;
+    }""")
+    try:
+        # (2) a widget's copy, from real keys.
+        page.mouse.click(200, 320)
+        _wait_frames(page, 2)
+        page.keyboard.press("Control+A")
+        page.keyboard.press("Control+C")
+        _wait_frames(page, 2)
+        want = "copy me 680 \u2713"
+        if not _wait_browser_clipboard(page, want):
+            bad.append(f"TextArea Ctrl+A, Ctrl+C: the browser clipboard holds {_browser_clipboard(page)!r}")
+        # (3) a paste of text copied outside the game.
+        outside = "from outside 680 \u00fc"
+        page.evaluate("(t) => navigator.clipboard.writeText(t)", outside)
+        page.keyboard.press("Control+End")
+        page.keyboard.press("Control+V")
+        _wait_frames(page, 2)
+        seen = rp(page, "print(repr((_cl_v, mcrfpy.clipboard.get(), _cl_ta.text)))").strip()
+        want3 = repr(([outside], outside, "copy me 680 \u2713" + outside))
+        if seen != want3:
+            bad.append(f"Ctrl+V of outside text: (on_key's get(), get(), TextArea) -> {seen} (want {want3})")
+    finally:
+        page.evaluate("(css) => { Module.canvas.style.cssText = css; }", old_css)
+    # (4) a paste into another element is not the game's.
+    page.evaluate("""() => { const t = document.createElement('textarea');
+        t.id = 'clip680'; document.body.appendChild(t); t.focus(); }""")
+    try:
+        page.evaluate("(t) => navigator.clipboard.writeText(t)", "elsewhere 680")
+        page.keyboard.press("Control+V")
+        page.wait_for_timeout(100)
+        _wait_frames(page, 2)
+        value = page.evaluate("() => document.getElementById('clip680').value")
+        got = rp(page, "print(repr(mcrfpy.clipboard.get()))").strip()
+        if value != "elsewhere 680" or got != repr("from outside 680 \u00fc"):
+            bad.append(f"paste into a page textarea: its value {value!r}, clipboard.get() {got}"
+                       " (want 'elsewhere 680', the game's clipboard unchanged)")
+    finally:
+        page.evaluate("() => document.getElementById('clip680').remove()")
+    # (5) a refused write is reported (stderr: the page's console), and set() still stores it.
+    page.evaluate("""() => { navigator.clipboard.writeText = () =>
+        Promise.reject(new DOMException('refused by the test', 'NotAllowedError')); }""")
+    try:
+        with page.expect_console_message(lambda m: "mcrfpy.clipboard" in m.text, timeout=5000) as msg:
+            got = rp(page, "mcrfpy.clipboard.set('refused 680')\nprint(repr(mcrfpy.clipboard.get()))").strip()
+        text = msg.value.text
+        if got != repr("refused 680") or "refused by the test" not in text:
+            bad.append(f"a refused write: get() {got}, reported {text!r}")
+    except Exception as e:
+        bad.append(f"a refused write was not reported on the console: {e}")
+    finally:
+        page.evaluate("() => { delete navigator.clipboard.writeText; }")
+    return _expect(not bad, "; ".join(bad) or "set() and a widget copy reach the browser clipboard;"
+                   " an outside paste reaches get() before its Ctrl+V; page pastes stay the page's;"
+                   " a refused write is reported")
+
+
 def t_screenshot_file(page):
     """#752: automation.screenshot(path) writes the PNG to the in-memory file system, the same
     image window.screenshot() returns; an unknown extension writes nothing and returns False,
@@ -1040,6 +1157,7 @@ TESTS = [
     ("viewport3d_pixels", t_viewport3d_pixels),
     ("widgets", t_widgets),
     ("dev_console", t_dev_console),
+    ("clipboard_browser", t_clipboard_browser),
     ("screenshot_file", t_screenshot_file),
     ("shader_dialect", t_shader_dialect),
     ("shader_pixels", t_shader_pixels),
@@ -1271,7 +1389,9 @@ def run(url: str, headed: bool, timeout_ms: int, verbose: bool, expect_version=N
 
     with sync_playwright() as p:
         browser = p.chromium.launch(headless=not headed)
-        page = browser.new_page()
+        # #680: the clipboard check reads and fills the real clipboard.
+        context = browser.new_context(permissions=["clipboard-read", "clipboard-write"])
+        page = context.new_page()
         page.on("console", lambda m: console_errors.append(m.text)
                 if m.type == "error" else None)
         page.on("pageerror", lambda e: page_errors.append(str(e)))

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Real-browser key-input tests for the web build (#495, #496, #497, #503, #730).
+"""Real-browser key-input tests for the web build (#495, #496, #497, #503, #730, #815, #821).
 
 Automates docs/web-key-test-sheet.md: Playwright presses real keys in headless
 Chromium, SDL3's emscripten backend turns them into events, and a scene's
@@ -46,6 +46,11 @@ def log(page):
 
 def keys(entries):
     return [(e[1], e[2]) for e in entries if e[0] == "key"]
+
+
+def nontext(entries):
+    """Key and focus entries, a key's modifiers dropped."""
+    return [e[:3] for e in entries if e[0] != "text"]
 
 
 def texts(entries):
@@ -110,6 +115,107 @@ def t_focus_loss_clears_modifiers(page):
     page.evaluate("window.dispatchEvent(new Event('focus'))")
     log(page)
     return state == "False", f"keyboard.ctrl after blur with Ctrl down -> {state}"
+
+
+def t_focus_loss_releases_held_keys(page):
+    # #815: a click elsewhere on the page takes the focus from the canvas (where SDL reads the
+    # keys) but not from the page's window, so no window blur happens. A key held then gets its
+    # RELEASED at that moment, before window.on_unfocus, and Window.focused is False; clicking
+    # the canvas again is on_focus. The key's real release, made where the canvas cannot see it
+    # (on the other element, or on the canvas after it is focused again), is not a second one,
+    # and the next press of it is a PRESSED.
+    rp(page, "mcrfpy.window.on_unfocus = lambda: _log.append(['unfocus'])\n"
+             "mcrfpy.window.on_focus = lambda: _log.append(['focus'])")
+    page.evaluate("""() => {
+        const el = document.createElement('input');
+        el.id = 'other815';
+        el.style.cssText = 'position:fixed;left:0;top:0;width:60px;height:20px;z-index:99999';
+        document.body.appendChild(el);
+    }""")
+    out = []
+    try:
+        page.click("canvas")
+        log(page)
+        page.keyboard.down("d")
+        held = log(page)
+        page.click("#other815")                  # a real pointer press on another element
+        at_blur = log(page)
+        focused_away = rp(page, "print(mcrfpy.window.focused)").strip().splitlines()[-1]
+        page.keyboard.up("d")                    # released while the other element has the keys
+        page.click("canvas")
+        back = log(page)
+        focused_back = rp(page, "print(mcrfpy.window.focused)").strip().splitlines()[-1]
+        page.keyboard.down("e")                  # held again, away and back...
+        page.click("#other815")
+        page.click("canvas")
+        e_cycle = log(page)
+        page.keyboard.up("e")                    # ...and released on the canvas this time
+        e_up = log(page)
+        page.keyboard.press("d")
+        again = log(page)
+    finally:
+        rp(page, "mcrfpy.window.on_unfocus = None\nmcrfpy.window.on_focus = None")
+        page.evaluate("() => document.getElementById('other815').remove()")
+        page.click("canvas")
+        log(page)
+    ok = (keys(held) == [("D", "PRESSED")]
+          and nontext(at_blur) == [["key", "D", "RELEASED"], ["unfocus"]]
+          and focused_away == "False"
+          and back == [["focus"]] and focused_back == "True"
+          and nontext(e_cycle) == [["key", "E", "PRESSED"], ["key", "E", "RELEASED"],
+                                   ["unfocus"], ["focus"]]
+          and e_up == []
+          and keys(again) == [("D", "PRESSED"), ("D", "RELEASED")])
+    return ok, (f"held {held}; at the other element's click {at_blur}, focused={focused_away}; "
+                f"after the real release and the canvas click {back}, focused={focused_back}; "
+                f"E away and back {e_cycle}; E's real release {e_up}; D again {again}")
+
+
+def t_focus_loss_release_sees_unfocused(page):
+    # #821: the RELEASED a focus loss causes is delivered with Window.focused False (then
+    # on_unfocus), so a hold-to-act control can cancel instead of acting; a real release while
+    # focused sees True. Both web focus losses: a click on another element of the page (the
+    # canvas's blur, #815) and the page's window blur (SDL's own handler). SDL queues the
+    # key-ups of both before the FOCUS_LOST.
+    rp(page, "_s.on_key = lambda k, a: _log.append(['key', k.name, a.name, mcrfpy.window.focused])\n"
+             "mcrfpy.window.on_unfocus = lambda: _log.append(['unfocus', mcrfpy.window.focused])\n"
+             "mcrfpy.window.on_focus = lambda: _log.append(['focus', mcrfpy.window.focused])")
+    page.evaluate("""() => {
+        const el = document.createElement('input');
+        el.id = 'other821';
+        el.style.cssText = 'position:fixed;left:0;top:0;width:60px;height:20px;z-index:99999';
+        document.body.appendChild(el);
+    }""")
+    try:
+        page.click("canvas")
+        log(page)
+        page.keyboard.press("b")                 # a real keystroke while focused
+        real = [e for e in log(page) if e[0] != "text"]
+        page.keyboard.down("d")
+        log(page)
+        page.click("#other821")                  # the canvas's blur
+        canvas_blur = log(page)
+        page.keyboard.up("d")
+        page.click("canvas")
+        log(page)
+        page.keyboard.down("e")
+        log(page)
+        page.evaluate("window.dispatchEvent(new Event('blur'))")   # the page window's blur
+        window_blur = log(page)
+        page.keyboard.up("e")
+        page.evaluate("window.dispatchEvent(new Event('focus'))")
+        page.click("canvas")
+        log(page)
+    finally:
+        rp(page, "_s.on_key = _on_key\n"
+                 "mcrfpy.window.on_unfocus = None\nmcrfpy.window.on_focus = None")
+        page.evaluate("() => document.getElementById('other821').remove()")
+        page.click("canvas")
+        log(page)
+    ok = (real == [["key", "B", "PRESSED", True], ["key", "B", "RELEASED", True]]
+          and canvas_blur == [["key", "D", "RELEASED", False], ["unfocus", False]]
+          and window_blur == [["key", "E", "RELEASED", False], ["unfocus", False]])
+    return ok, (f"real keystroke {real}; canvas blur {canvas_blur}; window blur {window_blur}")
 
 
 def t_grave_and_f4_are_the_tools(page):
@@ -217,6 +323,8 @@ TESTS = [
     ("control_keys_make_no_text", t_control_keys_make_no_text),
     ("modifiers_follow_event", t_modifiers_follow_event),
     ("focus_loss_clears_modifiers", t_focus_loss_clears_modifiers),
+    ("focus_loss_releases_held_keys", t_focus_loss_releases_held_keys),
+    ("focus_loss_release_sees_unfocused", t_focus_loss_release_sees_unfocused),
     ("grave_and_f4_are_the_tools", t_grave_and_f4_are_the_tools),
     ("f3_press_release_consistent", t_f3_press_release_consistent),
     ("profiler_key_none_releases_f3", t_profiler_key_none_releases_f3),

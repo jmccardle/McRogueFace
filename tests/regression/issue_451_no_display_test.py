@@ -36,21 +36,17 @@ env["SDL_AUDIO_DRIVER"] = "dummy"
 
 
 def run(*args):
-    try:
-        return subprocess.run([engine] + list(args), capture_output=True, text=True,
-                              timeout=30, env=env, cwd=cwd)
-    except subprocess.TimeoutExpired:
-        return None
+    return subprocess.run([engine] + list(args), capture_output=True, text=True, env=env, cwd=cwd)
 
 
 # --- 1. interpreter modes start and exit cleanly with no display ---
 for args in (["-c", "print('ran 451')"], ["--headless", "-c", "print('ran 451')"]):
     out = run(*args)
-    check(out is not None and out.returncode == 0 and "ran 451" in out.stdout,
-          "%s runs with no display (rc=%s)" % (" ".join(args[:-1]), out and out.returncode))
+    check(out.returncode == 0 and "ran 451" in out.stdout,
+          "%s runs with no display (rc=%s)" % (" ".join(args[:-1]), out.returncode))
 out = run("-m", "platform")
-check(out is not None and out.returncode == 0 and out.stdout.strip(),
-      "-m runs a module with no display (rc=%s)" % (out and out.returncode))
+check(out.returncode == 0 and out.stdout.strip(),
+      "-m runs a module with no display (rc=%s)" % out.returncode)
 
 # --- 2. pure-Python engine work runs; creating a GL resource raises RuntimeError ---
 probe = r'''
@@ -87,7 +83,7 @@ for name, make in cases.items():
 '''
 out = run("-c", probe)
 text = (out.stdout + out.stderr) if out else ""
-check(out is not None and out.returncode == 0, "the probe exits cleanly (rc=%s)" % (out and out.returncode))
+check(out.returncode == 0, "the probe exits cleanly (rc=%s)" % out.returncode)
 check("PURE OK <Vector (1024, 768)>" in text,
       "Frames (clipping, cached, resized), a ColorLayer, a scene, step() and "
       "automation.size() need no display")
@@ -110,10 +106,10 @@ with tempfile.TemporaryDirectory() as tmp:
     for args in (["--headless", "--run-forever", "--exec", loop], ["--headless", "--run-forever", loop]):
         out = run(*args)
         text = (out.stdout + out.stderr) if out else ""
-        check(out is not None and out.returncode == 1 and "rendering needs a display" in text
+        check(out.returncode == 1 and "rendering needs a display" in text
               and "Aborted" not in text,
               "%s: a frame loop exits 1 naming the missing display (rc=%s)"
-              % (" ".join(args[:-1]), out and out.returncode))
+              % (" ".join(args[:-1]), out.returncode))
 
 # --- 4. with a display, the default texture still loads on first use ---
 if os.environ.get("DISPLAY"):

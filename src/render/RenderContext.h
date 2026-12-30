@@ -70,8 +70,12 @@
 // THE TRANSFORM STACK (S4). Every draw through the context -- draw(), drawList(),
 // drawSmallStrip() and drawTexture() -- is transformed by transform(). A pass starts its own
 // stack at identity (a transform never crosses into another target) and must leave it as it
-// found it. Transforms are pushed around leaf geometry only (a shape, an arc, a sprite, a
-// text's quads), never around a drawable's render().
+// found it. Leaf geometry (a shape, an arc, a sprite, a text's quads) pushes its own placement.
+// #812: render(offset, ctx) draws in its parent's space, ctx.transform() * translate(offset). A
+// container whose placement is a pure translation adds it to its children's offset; one with
+// a linear part (rotation, scale) pushes translate(offset) * localToParent() around its
+// children's render() calls (UIDrawable::enterChildSpace). A container that opens a pass to
+// draw parent-space content (the Frame's opacity group) carries transform() into that pass.
 //
 // TEXT (S7) is engine geometry like any other: render::text::TextLayout lays it out on the
 // CPU and draws its glyph quads with drawList() from its font's page texture.

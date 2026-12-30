@@ -8,6 +8,7 @@
 
 #include "Common.h"
 #include "Python.h"
+#include "McRFPy_Doc.h"
 #include "structmember.h"
 #include "UIDrawable.h"
 #include "Display.h"
@@ -48,6 +49,7 @@ public:
     mcrf::Vector2f localToChildren(mcrf::Vector2f local) const override { return localToGridWorld(local); }
     mcrf::Vector2f childrenToLocal(mcrf::Vector2f gw) const override { return gridWorldToLocal(gw); }
     bool clipsChildren() const override { return true; }
+    bool childrenSpaceIsTranslation() const override { return zoom == 1.0f && camera_rotation == 0.0f; }   // #812
     void move(float dx, float dy) override;
     void resize(float w, float h) override;
     // resize() without clearing size_follows_map
@@ -335,17 +337,17 @@ namespace mcrfpydef {
         .tp_setattro = UIGridView::setattro,   // #252: attribute delegation to Grid
         .tp_flags = Py_TPFLAGS_DEFAULT | Py_TPFLAGS_BASETYPE | Py_TPFLAGS_HAVE_GC,
         .tp_doc = PyDoc_STR(
-            "Grid(grid_size=None, pos=None, size=None, texture=None, **kwargs)\n\n"
+            "Grid(pos=None, size=None, grid_size=None, texture=None, **kwargs)\n\n"
             "A grid-based UI element for tile-based rendering and entity management.\n"
             "Creates and owns grid data (cells, entities, layers) with an integrated\n"
             "rendering view (camera, zoom, perspective).\n\n"
             "Can also be constructed as a view of existing grid data:\n"
             "    Grid(grid=existing_grid, pos=..., size=...)\n\n"
             "Args:\n"
-            "    grid_size (tuple): Grid dimensions as (grid_w, grid_h). Default: (2, 2)\n"
             "    pos (tuple): Position as (x, y). Default: (0, 0)\n"
             "    size (tuple): Size as (w, h). Default: the whole map at 1:1 (grid_size x\n"
             "        cell_size), following the cell size if it changes.\n"
+            "    grid_size (tuple): Grid dimensions as (grid_w, grid_h). Default: (2, 2)\n"
             "    texture (Texture): Tile texture atlas; cell_size follows its sprite size\n"
             "        (also when texture is set later) unless cell_size is assigned.\n"
             "        Default: None -- assigned mcrfpy.default_texture (with a\n"
@@ -360,7 +362,15 @@ namespace mcrfpydef {
             "    opacity (float): Opacity (0.0-1.0). Default: 1.0\n"
             "    z_index (int): Rendering order. Default: 0\n"
             "    name (str): Element name.\n"
+            "    x, y (float): Position, when pos is not given. Default: 0\n"
+            "    w, h (float): Size, when size is not given. Default: the whole map at 1:1\n"
+            "    grid_w, grid_h (int): Grid dimensions, when grid_size is not given. Default: 2\n"
             "    layers (list): List of ColorLayer/TileLayer objects.\n"
+            "    align (Alignment): Alignment relative to parent. Default: None\n"
+            "    margin (float): Margin from parent edge when aligned. Default: 0\n"
+            "    horiz_margin (float): Horizontal margin override. Default: 0 (use margin)\n"
+            "    vert_margin (float): Vertical margin override. Default: 0 (use margin)\n"
+            MCRF_KWARG_PARENT
             "    view_texture (Texture): This view's own texture: drawn by anything here with\n"
             "        none of its own, instead of the GridData's. Default: None (inherit).\n"
             "    view_cell_size (tuple): The cell size this view draws at. Default: None\n"

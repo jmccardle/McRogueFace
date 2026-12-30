@@ -13,7 +13,7 @@ raises (SyntaxError included) ends the run with status 1 before the frame loop s
 no later --exec script runs. --continue-after-exceptions keeps its meaning: the traceback is
 printed and the run carries on, so later scripts still run.
 
-Each scenario runs in a child engine; the timeout is only a hang detector. A child's stderr is
+Each scenario runs in a child engine; a hang is the test runner's to catch. A child's stderr is
 shown only on failure: the runner treats a traceback in this test's own output as a failure.
 """
 import os
@@ -22,8 +22,6 @@ import subprocess
 import sys
 import tempfile
 
-# Each child takes about a second; scaled like the runner's own timeout.
-DETECTOR_TIMEOUT = 20 * float(os.environ.get("MCRF_TIMEOUT_MULTIPLIER", "1"))
 failures = []
 
 
@@ -56,12 +54,7 @@ def run(label, names, args, expect_rc, out_has=(), out_lacks=(), err_has=(), err
             with open(p, "w") as fh:
                 fh.write(SCRIPTS[name])
             paths.append(p)
-        try:
-            r = subprocess.run([sys.executable] + args(paths), capture_output=True, text=True,
-                               timeout=DETECTOR_TIMEOUT, stdin=subprocess.DEVNULL)
-        except subprocess.TimeoutExpired:
-            check(False, "%s: hung" % label)
-            return
+        r = subprocess.run([sys.executable] + args(paths), capture_output=True, text=True, stdin=subprocess.DEVNULL)
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
     detail = "\n--- stdout:\n" + r.stdout[-600:] + "\n--- stderr:\n" + r.stderr[-900:]

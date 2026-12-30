@@ -212,7 +212,7 @@ sys.exit(0)
 '''
 
 
-def run_child(display, body, timeout=60):
+def run_child(display, body):
     """A windowed engine running PRELUDE + body. (rc, EV lines + DONE, stderr, cache dir)."""
     work = tempfile.mkdtemp(prefix="mcrf_tray_", dir=os.getcwd())
     cache = os.path.join(work, "cache")
@@ -233,12 +233,9 @@ def run_child(display, body, timeout=60):
                 with open(part) as f:
                     out.write(f.read() + "\n")
         env["LSAN_OPTIONS"] = lsan.replace(m.group(0), "suppressions=" + combined)
-    try:
-        r = subprocess.run([sys.executable, "--exec", path], env=env, stdin=subprocess.DEVNULL,
-                           capture_output=True, text=True, timeout=timeout)
-        rc, out, err = r.returncode, r.stdout, r.stderr
-    except subprocess.TimeoutExpired as e:
-        rc, out, err = None, str(e.stdout or ""), str(e.stderr or "")
+    r = subprocess.run([sys.executable, "--exec", path], env=env, stdin=subprocess.DEVNULL,
+                       capture_output=True, text=True)
+    rc, out, err = r.returncode, r.stdout, r.stderr
     lines = [l for l in out.splitlines() if l.startswith("EV ") or l == "DONE"]
     return rc, lines, err, cache
 

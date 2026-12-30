@@ -1,8 +1,10 @@
 #include "Animation.h"
+#include "PyAnimate.h"
 #include "PyWrap.h"
 #include "UIDrawable.h"
 #include "UIEntity.h"
 #include "3d/Entity3D.h"
+#include "GridLayers.h"   // #701: layer targets
 #include "PyAnimation.h"
 #include "AnimationSequence.h"
 #include "McRFPy_API.h"
@@ -113,6 +115,7 @@ void Animation::start(std::shared_ptr<UIDrawable> target) {
 
     targetWeak = target;
     elapsed = 0.0f;
+    originSet = false;   // #806
     callbackTriggered = false; // Reset callback state
 
     readProperty(*target, targetProperty, targetValue, startValue);
@@ -133,6 +136,7 @@ void Animation::startEntity(std::shared_ptr<UIEntity> target) {
 
     entityTargetWeak = target;
     elapsed = 0.0f;
+    originSet = false;   // #806
     callbackTriggered = false; // Reset callback state
 
     readProperty(*target, targetProperty, targetValue, startValue);
@@ -153,6 +157,7 @@ void Animation::startEntity3D(std::shared_ptr<mcrf::Entity3D> target) {
 
     entity3dTargetWeak = target;
     elapsed = 0.0f;
+    originSet = false;   // #806
     callbackTriggered = false;
 
     // Capture the starting value from the entity (float, int, and the bone poses' AnimQuat /
@@ -160,6 +165,26 @@ void Animation::startEntity3D(std::shared_ptr<mcrf::Entity3D> target) {
     readProperty(*target, targetProperty, targetValue, startValue);
 
     // For zero-duration animations, apply final value immediately
+    if (duration <= 0.0f) {
+        AnimationValue finalValue = interpolate(easingFunc(1.0f));
+        applyValue(target.get(), finalValue);
+        if (pythonCallback && !callbackTriggered) {
+            triggerCallback();
+        }
+        callbackTriggered = true;
+    }
+}
+
+void Animation::startLayer(std::shared_ptr<GridLayer> target) {
+    if (!target) return;
+
+    layerTargetWeak = target;
+    elapsed = 0.0f;
+    originSet = false;   // #806
+    callbackTriggered = false;
+
+    readProperty(*target, targetProperty, targetValue, startValue);
+
     if (duration <= 0.0f) {
         AnimationValue finalValue = interpolate(easingFunc(1.0f));
         applyValue(target.get(), finalValue);
@@ -193,15 +218,40 @@ static bool checkDeltaEnd(const Target& t, const std::string& name, const Animat
     return true;
 }
 
+// #742/#811: an int target value (or a frame list) checked as animate() checks it, from the
+// target's current value (Target::checkIntTarget, when it has one).
+template <class Target>
+static bool checkIntEnd(const Target& t, const std::string& name, const AnimationValue& target,
+                        bool delta)
+{
+    if constexpr (mcrf::has_check_int_target<Target>::value) {
+        if (const int* v = std::get_if<int>(&target))
+            return t.checkIntTarget(name, std::vector<int>{*v}, false, delta);
+        if (const std::vector<int>* v = std::get_if<std::vector<int>>(&target))
+            return t.checkIntTarget(name, *v, true, delta);
+    }
+    (void)t; (void)name; (void)target; (void)delta;
+    return true;
+}
+
+bool Animation::checkIntEnds() const {
+    if (auto entity3d = entity3dTargetWeak.lock())
+        return checkIntEnd(*entity3d, targetProperty, targetValue, delta);
+    return true;
+}
+
 bool Animation::recaptureStart() {
     elapsed = 0.0f;
+    originSet = false;   // #806: it starts now
     auto restart = [this](const auto& t) {
         readProperty(t, targetProperty, targetValue, startValue);
+        if (!checkIntEnd(t, targetProperty, targetValue, delta)) return false;
         return !delta || checkDeltaEnd(t, targetProperty, startValue, targetValue);
     };
     if (auto target = targetWeak.lock()) return restart(*target);
     if (auto entity = entityTargetWeak.lock()) return restart(*entity);
     if (auto entity3d = entity3dTargetWeak.lock()) return restart(*entity3d);
+    if (auto layer = layerTargetWeak.lock()) return restart(*layer);
     return true;
 }
 
@@ -232,7 +282,8 @@ void AnimationManager::reportStartErrors(std::vector<PyObject*>& errors) {
 }
 
 bool Animation::hasValidTarget() const {
-    return !targetWeak.expired() || !entityTargetWeak.expired() || !entity3dTargetWeak.expired();
+    return !targetWeak.expired() || !entityTargetWeak.expired() || !entity3dTargetWeak.expired()
+        || !layerTargetWeak.expired();
 }
 
 void Animation::clearCallback() {
@@ -268,6 +319,10 @@ void Animation::complete() {
         AnimationValue finalValue = interpolate(finalT);
         applyValue(entity3d.get(), finalValue);
     }
+    else if (auto layer = layerTargetWeak.lock()) {
+        AnimationValue finalValue = interpolate(finalT);
+        applyValue(layer.get(), finalValue);
+    }
 }
 
 void Animation::stop() {
@@ -286,9 +341,10 @@ bool Animation::update(float deltaTime) {
     std::shared_ptr<UIDrawable> target = targetWeak.lock();
     std::shared_ptr<UIEntity> entity = entityTargetWeak.lock();
     std::shared_ptr<mcrf::Entity3D> entity3d = entity3dTargetWeak.lock();
+    std::shared_ptr<GridLayer> layer = layerTargetWeak.lock();   // #701
 
     // If all are null, target was destroyed
-    if (!target && !entity && !entity3d) {
+    if (!target && !entity && !entity3d && !layer) {
         return false;  // Remove this animation
     }
 
@@ -305,6 +361,8 @@ bool Animation::update(float deltaTime) {
                 applyValue(entity.get(), finalValue);
             } else if (entity3d) {
                 applyValue(entity3d.get(), finalValue);
+            } else if (layer) {
+                applyValue(layer.get(), finalValue);
             }
             // Trigger callback
             if (pythonCallback) {
@@ -316,6 +374,13 @@ bool Animation::update(float deltaTime) {
     }
 
     elapsed += deltaTime;
+    if (holdMicros > 0 && !originSet) {
+        // #806: local time 0 is `elapsed` before the clock's now (this update has already moved
+        // the clock, or, for a chain step, the step's time runs to the end of the frame).
+        originMicros = AnimationManager::getInstance().clockMicros()
+                     - std::llround(static_cast<double>(elapsed) * 1e6);
+        originSet = true;
+    }
     if (loop && duration > 0.0f) {
         while (elapsed >= duration) elapsed -= duration;
     } else {
@@ -324,6 +389,8 @@ bool Animation::update(float deltaTime) {
 
     // Calculate easing value (0.0 to 1.0)
     float t = duration > 0 ? elapsed / duration : 1.0f;
+    // #806: held, it shows the sample at the last boundary; the end lands when it ends.
+    if (holdMicros > 0 && !isComplete()) t = heldProgress();
     float easedT = easingFunc(t);
 
     // Apply to whichever target is valid
@@ -337,6 +404,8 @@ bool Animation::update(float deltaTime) {
             entity->setProperty(targetProperty, v);
         } else if (entity3d) {
             entity3d->setProperty(targetProperty, v);
+        } else if (layer) {
+            layer->setProperty(targetProperty, v);
         }
     } else {
         AnimationValue currentValue = interpolate(easedT);
@@ -346,6 +415,8 @@ bool Animation::update(float deltaTime) {
             applyValue(entity.get(), currentValue);
         } else if (entity3d) {
             applyValue(entity3d.get(), currentValue);
+        } else if (layer) {
+            applyValue(layer.get(), currentValue);
         }
     }
 
@@ -358,8 +429,29 @@ bool Animation::update(float deltaTime) {
     return !isComplete();
 }
 
+void Animation::setHold(double seconds) {
+    holdSeconds = seconds;
+    holdMicros = seconds > 0.0 ? std::llround(seconds * 1e6) : 0;
+    originSet = false;
+}
+
+float Animation::heldProgress() const {
+    if (!originSet) return 0.0f;   // not advanced since it started: its start value
+    const int64_t durationMicros = std::llround(static_cast<double>(duration) * 1e6);
+    if (durationMicros <= 0) return 1.0f;
+    const int64_t now = AnimationManager::getInstance().clockMicros();
+    // The last boundary at or before now (floor division: the clock is never negative)
+    const int64_t boundary = (now / holdMicros) * holdMicros;
+    int64_t local = boundary - originMicros;
+    if (local <= 0) return 0.0f;   // no boundary since it started: its start value
+    if (loop) local %= durationMicros;
+    else if (local > durationMicros) local = durationMicros;
+    return static_cast<float>(static_cast<double>(local) / static_cast<double>(durationMicros));
+}
+
 AnimationValue Animation::getCurrentValue() const {
     float t = duration > 0 ? elapsed / duration : 1.0f;
+    if (holdMicros > 0 && !isComplete()) t = heldProgress();   // #806: the value on show
     float easedT = easingFunc(t);
     return interpolate(easedT);
 }
@@ -534,7 +626,33 @@ void Animation::applyValue(UIEntity* entity, const AnimationValue& value) {
 }
 
 void Animation::applyValue(mcrf::Entity3D* entity, const AnimationValue& value) {
-    if (entity) writeProperty(*entity, targetProperty, value);
+    if (!entity) return;
+    // #742/#811: an int animation's ends were checked (animate(), and again when it started);
+    // an easing that overshoots (back, elastic) passes beyond them, so keep the value between
+    // them. Never against the live texture: a texture that shrank since must reach the
+    // draw-time warning, not be hidden by a clamp. A frame list only yields its own frames.
+    if (const int* v = std::get_if<int>(&value)) {
+        const int* tv = std::get_if<int>(&targetValue);
+        const int* sv = std::get_if<int>(&startValue);
+        if (tv && sv) {
+            const int end = delta ? *sv + *tv : *tv;
+            writeProperty(*entity, targetProperty,
+                          AnimationValue(std::clamp(*v, std::min(*sv, end), std::max(*sv, end))));
+            return;
+        }
+    }
+    writeProperty(*entity, targetProperty, value);
+}
+
+void Animation::applyValue(GridLayer* layer, const AnimationValue& value) {
+    if (layer) writeProperty(*layer, targetProperty, value);
+}
+
+// #701: a layer target's wrapper. A layer in a grid has a pinned wrapper (#651), and one that
+// is not is alive only through its wrapper, so the live one is the layer's own object.
+static PyObject* convertLayerToPython(const std::shared_ptr<GridLayer>& layer) {
+    if (PyObject* live = mcrf::live_wrapper(layer->serial_number)) return live;
+    return PyGridLayerAPI::pyobject_for(layer, nullptr);
 }
 
 // #229 - Helper to convert UIDrawable target to Python object
@@ -612,6 +730,8 @@ void Animation::triggerCallback() {
         targetObj = convertEntityToPython(entity);
     } else if (auto entity3d = entity3dTargetWeak.lock()) {
         targetObj = convertEntity3DToPython(entity3d);
+    } else if (auto layer = layerTargetWeak.lock()) {
+        targetObj = convertLayerToPython(layer);
     } else {
         targetObj = Py_NewRef(Py_None);
     }
@@ -1247,6 +1367,9 @@ void AnimationManager::addAnimation(std::shared_ptr<Animation> animation,
 }
 
 void AnimationManager::update(float deltaTime) {
+    // #806: the animation clock moves first, so "now" during this update is the frame's end.
+    clock_us += std::llround(static_cast<double>(deltaTime) * 1e6);
+
     // Set flag to defer new animations
     isUpdating = true;
 

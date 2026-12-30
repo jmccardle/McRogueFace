@@ -10,7 +10,7 @@ every argument between the script and `--`: `--exec a.py --exec b.py -- x` never
 and `--exec a.py b.py -- x` skipped b.py without a word. `--` now ends the options where
 the parser meets it.
 
-Each case runs in a child engine; the timeout only detects a hang.
+Each case runs in a child engine; a hang is the test runner's to catch.
 """
 import os
 import shutil
@@ -18,7 +18,6 @@ import subprocess
 import sys
 import tempfile
 
-TIMEOUT = 20 * float(os.environ.get("MCRF_TIMEOUT_MULTIPLIER", "1"))
 failures = []
 
 
@@ -43,12 +42,7 @@ B = script("b676.py", 'import sys\nprint("RAN_B676", ascii(sys.argv[1:]), flush=
 
 
 def run(label, args, expect_rc, out_has=(), out_lacks=(), err_has=()):
-    try:
-        r = subprocess.run([sys.executable] + args, capture_output=True, text=True,
-                           timeout=TIMEOUT, stdin=subprocess.DEVNULL)
-    except subprocess.TimeoutExpired:
-        check(False, "%s: hung" % label)
-        return
+    r = subprocess.run([sys.executable] + args, capture_output=True, text=True, stdin=subprocess.DEVNULL)
     detail = "\n--- stdout:\n" + r.stdout[-600:] + "\n--- stderr:\n" + r.stderr[-600:]
     check(r.returncode == expect_rc, "%s: exit %d (got %d)" % (label, expect_rc, r.returncode), detail)
     for m in out_has:

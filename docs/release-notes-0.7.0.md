@@ -4,10 +4,11 @@
 
 0.7.0 has one backend, SDL 3, for Linux, Windows and the web. The engine draws with its own
 renderer on OpenGL 3.3 core, OpenGL ES 3.0 or WebGL 2, and plays audio through SDL_mixer 3.
-SFML, OpenAL and the SDL2 web layer are gone. Pictures are unchanged: 357 of the 358
-documentation screenshots are byte for byte those of the SFML backend this one replaces, on the
-core and on the ES context; the other, `110_version_info`, differs only in its caption, which
-now names SDL3.
+SFML, OpenAL and the SDL2 web layer are gone. The backend change left pictures unchanged: 357 of
+the 358 documentation screenshots were byte for byte those of the SFML backend it replaces, on
+the core and on the ES context; the other, `110_version_info`, differs only in its caption,
+which now names SDL3. Four more differ since, on purpose: aligned Captions now sit by their
+font's line box (#792, #820, below), in `185`-`187` and `211`.
 
 ## Breaking changes and upgrade notes
 
@@ -21,6 +22,16 @@ now names SDL3.
 | **An OGG file with loop tags is refused** ("the file never ends", #772). | Strip the loop tags. |
 | **Linux host packages changed.** Newly needed: `libxext6`, `libxi6`, `libxfixes3`, `libasound2t64`. No longer needed: `libopenal1`, `libvorbisfile3`, `libvorbisenc2`, `libudev1`, `libopengl0`. Full lists under Packages. `ALSOFT_DRIVERS` does nothing. | On a machine without sound use `--audio-off` or `SDL_AUDIO_DRIVER=dummy`. |
 | **OpenGL 3.3 or OpenGL ES 3.0 is required.** 0.6 asked SFML for its default context, with no minimum version. | Nothing on current desktops; `MCRF_GL=es` forces ES 3.0. |
+| **Children turn with their parent** (#812). A drawable's placement (`pos`, `origin`, `rotation`) applies to its whole subtree on every path: a rotated Frame's children turn with it about its `origin`, and are clicked, hovered and bounded where they are drawn. In 0.6 they stayed upright at the unrotated box's top-left unless `clip_children`, `cache_subtree` or a shader was on, so turning on one of those flags moved every child. | Nothing, if you rotated a container to turn its contents. **To keep something upright while its container turns, make it a sibling** and place it from the container (recipe below; [input.md](input.md) section 8). |
+| **Grid children are pixel-scaled by `zoom`** (#812): a 32x32 child is 64x64 on screen at `zoom` 2, like an entity's sprite. In 0.6 its position followed the zoom but its size did not, and it was hit at the zoomed size. | UI that must keep its on-screen size goes in a sibling Frame, positioned with `overlay.to_local(marker.to_global((0, 0)))` ([grid-coordinate-spaces.md](grid-coordinate-spaces.md)). |
+| **`Drawable.rotate_with_camera` is removed** (#812). It was stored and never read by any draw. | Delete it. |
+| **Alignment places the drawn box** (#792, #820): an aligned drawable with an `origin` is no longer drawn shifted by `-origin`. An aligned Caption is placed by its font's line box (its `advance` wide, from `ascent` above the first baseline to `descent` below the last), not its `pos` or its ink, so a row of aligned labels shares a baseline whatever their letters; `bounds` is still the ink. An aligned drawable now realigns when its own size changes (a Caption's text, `font_size`, `outline` or `baseline`; a Sprite's `scale` or `texture`; `w` / `h`; a radius or thickness; animations too), where before only the parent's resize, `origin`, `align`, a margin or `realign()` did. | Drop any margin or offset you added to compensate, and any `realign()` you call after changing an aligned drawable. |
+| **`global_bounds` is tight under turned parents** (#812): the box of the drawable's own shape through every ancestor, not the box of its box (which was up to twice the area). | Nothing; values under turned parents shrink to what is drawn. |
+| **`ScrollView.scroll_to` and `content_size`** use what is drawn, through turned and offset ancestors and the child's `origin` (#812). | Nothing. |
+| **Timers run on the simulation clock in windowed play too** (#824). `mcrfpy.metrics.simulation_time_ms` advances with every windowed frame (it stayed 0), and timers, `Timer.remaining`, terminal blink and widget timing all use it. A timer callback's `runtime` argument is its deadline on that clock (30, 60, 90 for a 30 ms timer) and no longer counts the time the engine took to start. | Nothing, unless you compared a timer's `runtime` with the wall clock: use `mcrfpy.metrics.runtime` or `time.monotonic()` for wall time. |
+| **Losing focus releases held keys** (#815): `on_key` gets a `RELEASED` for each key held when the window loses focus. In 0.6 they were forgotten silently, and a hold-to-act control stuck. | To cancel instead of act, test `mcrfpy.window.focused` (Fixes, below). |
+| **glTF models draw their own textures and base colours** (#805). `Model3D(path)` ignored materials before. A file whose materials it cannot honour (`KHR_texture_transform`, a second UV set, a missing or undecodable image, an image that is not PNG or JPEG) raises `RuntimeError` naming the material. | Setting `Model3D.texture` still overrides every material. Re-export files that use the refused features. |
+| **`Sound(...)` rejects keywords it does not know**, and applies `volume`, `loop` and `pitch`, which it silently dropped (#829). `mcrfpy.Mouse()` raises `TypeError`. | Check `Sound(...)` calls that passed `volume=`: they now take effect. Use `mcrfpy.mouse`. |
 | **Building:** `-DMCRF_SDL2=ON` is gone (`emcmake cmake ..` builds the web); `MCRF_BACKEND` is `sdl3` or `null`. The `-dev` package list changed ([BUILD_FROM_SOURCE.md](../BUILD_FROM_SOURCE.md)); the build host needs `libpipewire-0.3-dev` and `libspa-0.2-dev` among them. | Re-run `make deps` (it builds SDL 3 and SDL_mixer 3 from the pinned submodules). |
 
 Shader migration, from `docs/shaders.md` section 5:
@@ -35,8 +46,61 @@ Shader migration, from `docs/shaders.md` section 5:
 | `#version ...` | remove it |
 | web: `u_texture`, `v_texcoord`, `v_color`, `precision ...` | `mcrf_texture`, `mcrf_uv`, `mcrf_color`; no precision line is needed |
 
+Keeping a label upright while its container turns (from [input.md](input.md) section 8):
+
+```python
+dial = mcrfpy.Frame(pos=(200, 200), size=(120, 120))
+dial.origin = (60, 60)                   # turns about its centre
+label = mcrfpy.Caption(text="N", pos=(0, 0))
+scene.children.extend([dial, label])     # siblings, not parent and child
+
+def place_label():
+    p = dial.to_global((60, 4))          # a point of the turned dial, in game coordinates
+    label.pos = (p.x, p.y)
+
+dial.rotation = 90
+place_label()                            # again whenever the dial turns
+```
+
+For a group that should move together but not turn, put both in an unrotated holder Frame and
+turn only the inner one. Particles are kept in their emitter's parent space, so they swing with a
+turning parent; for world-space particles, make the emitter a sibling.
+
 ## New
 
+- `Scene.update(dt)` (#823) is a documented base method (a no-op to override); the engine calls a subclass's once per frame, after timers and before animations, input and drawing ("Frame order" in [input.md](input.md)). Use it instead of a 16 ms `Timer` for per-frame logic.
+- **Sequenced animation** (#797): `mcrfpy.AnimationChain(*steps)` runs steps one after another and
+  `mcrfpy.AnimationGroup(*steps)` runs them together; they nest, loop without drifting and take a
+  callback. A step is `(target, property, value, duration[, easing])`, `mcrfpy.delay(seconds)`, a
+  callable, or another chain or group. `mcrfpy.animation_sequences` lists the running ones.
+- **Stepped animation** (#806): `animate(..., hold=1/12)` shows an eased value only at multiples of
+  the hold, for a low-frame-rate look; chains and groups take `hold=` too.
+- **Bones from Python**: a skinned model's bones can be read, posed and animated
+  (`Entity3D.set_bone_pose`, `animate("bone[NAME]...")`), and `Model3D.from_mesh` builds skinned
+  models. See the bones section of [3D_SYSTEM_GUIDE.md](3D_SYSTEM_GUIDE.md) (#799).
+- **Sprite cells on 3D models**: `Entity3D.sprite_index` shows one cell of the model's texture
+  (#742), and `Entity3D.set_material_cell(material, cell)` flips one material only, for faces and
+  panels (#811). Both animate. `Entity3D(model=...)` takes the model at construction (#793), and
+  `Model3D.material_names` and `Model3D.textures` list what a glTF file brought.
+- **Web clipboard** (#680): `mcrfpy.clipboard` and the developer console's copy and paste use the
+  browser's clipboard, on a secure (https or localhost) page. A refused copy is reported on stderr.
+- `Panel(keep_inside=True)` keeps a panel inside its container when that is resized, and
+  `on_resize` reports it; the developer tools stay inside the window (#749).
+- `Sprite(snapshot=frame)`, which turns a drawn Frame into a sprite, is documented, with other ways
+  to make images in code, in [procedural-images.md](procedural-images.md) (#827).
+- A guide to grid cell sizes, zoom and crisp pixels: [grid-cell-sizes.md](grid-cell-sizes.md) (#455).
+- `VoxelPoint.entities` lists the entities on a voxel cell (#697), and
+  `project_all_voxels_to_nav` takes `reference=` (#693).
+- `layer.offset` (#701) on `ColorLayer`, `TileLayer` and `TerminalLayer`: where the layer is
+  drawn, in grid cells (fractions allowed). Cell `(x, y)` of the layer draws at grid cell
+  `(x + offset.x, y + offset.y)`; its data, `GridPoint` data and the grid's cell callbacks stay
+  in their own cells. Layers have `animate()` for it: `layer.animate("offset", (4, 0), 1.0)`.
+  Changing it repaints no cached chunk ([grid-coordinate-spaces.md](grid-coordinate-spaces.md)).
+- `mcrfpy.metrics` (#822): every `get_metrics()` key as a live read-only property, same name,
+  value and type (`mcrfpy.metrics.current_frame`, `.simulation_time_ms`, `.runtime`, ...), with
+  no dict built per read. Each property's docstring gives its unit and whether it is live, the
+  last frame's value or a running total. How long a key was held, in frames or simulated time:
+  [input.md](input.md) section 7. `get_metrics()` is the same table in one dict.
 - `Window.scene`, the window's scene; `mcrfpy.current_scene` is the same property.
 - The web plays FLAC and MP3 as well as WAV and OGG, and `Music.duration` is the file's there.
 - On the web, `vsync` is stored and has no effect (the browser presents in step with the
@@ -82,6 +146,19 @@ McRogueFace can now make desktop pets, overlays and tray utilities as well as ga
 
 ## Fixes
 
+- A Frame drawn through a box-sized texture (`clip_children` with children, `cache_subtree`, a
+  shader) cannot show a positive `outline`, which lies outside the box; the first such frame
+  drawn now issues one `mcrfpy.RenderWarning` per run instead of dropping it silently (#812).
+
+- `Sprite(snapshot=frame)` was empty or cut off unless the Frame sat at `(0, 0)`. It is now the
+  Frame's own box, wherever the Frame is and however it is turned (#828).
+- A translucent `Entity3D` is drawn after the opaque ones, far to near, and no longer hides what is
+  behind it (#763).
+- A queued animation starts from the value the property has when its turn comes, not the one it had
+  when it was queued (#802).
+- `Window.center()` centres in the work area of the window's display (#788).
+- The repr of a collection counts Lines, Circles, Arcs and widgets by name instead of as
+  "UIDrawables" (#825).
 - A resized or fullscreen-toggled window keeps its style, vsync and frame limit, and
   `fullscreen` is stored rather than guessed from the window size (#757).
 - `vsync` reads back False, with one warning, when the driver refuses the swap interval; it
@@ -89,6 +166,11 @@ McRogueFace can now make desktop pets, overlays and tray utilities as well as ga
 - On the web, `vsync` no longer replaces `framerate_limit` pacing.
 - A slide transition right after a fade drew the outgoing scene with the fade's last alpha (half
   or wholly invisible).
+- A release caused by focus loss (a key held when the window, or on the web the canvas, lost
+  the focus; the mouse capture's release) is delivered with `mcrfpy.window.focused` already
+  `False`, then `on_unfocus`; it read `True`, so a hold-to-act control could not tell it from
+  the player letting go. Test `if action == RELEASED and not mcrfpy.window.focused` to cancel
+  (#821, docs/input.md).
 
 ## Packages
 

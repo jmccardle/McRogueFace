@@ -14,8 +14,7 @@ native (#730): opening it focuses its input line. Now:
     key does not re-toggle the console.
 
 The developer tools are enabled by default only with a window (#730, D1), so the scenarios run
-in a windowed child (a display is needed, as for the rest of the suite); the timeout is only a
-hang detector.
+in a windowed child (a display is needed, as for the rest of the suite).
 """
 import json
 import os
@@ -23,7 +22,6 @@ import subprocess
 import sys
 import tempfile
 
-DETECTOR_TIMEOUT = 30 * float(os.environ.get("MCRF_TIMEOUT_MULTIPLIER", "1"))
 failures = []
 
 
@@ -99,12 +97,7 @@ with tempfile.TemporaryDirectory(prefix="mcrf613_", dir=os.getcwd()) as tmp:
     path = os.path.join(tmp, "child.py")
     with open(path, "w") as fh:
         fh.write(CHILD)
-    try:
-        p = subprocess.run([sys.executable, "--exec", path], capture_output=True, text=True,
-                           timeout=DETECTOR_TIMEOUT, cwd=tmp, stdin=subprocess.DEVNULL)
-    except subprocess.TimeoutExpired:
-        print("FAIL: windowed child hung")
-        sys.exit(1)
+    p = subprocess.run([sys.executable, "--exec", path], capture_output=True, text=True, cwd=tmp, stdin=subprocess.DEVNULL)
 
 lines = [ln for ln in p.stdout.splitlines() if ln.startswith("RESULT ")]
 if p.returncode != 0 or not lines:

@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstdint>
 #include <string>
 #include <functional>
 #include <memory>
@@ -15,6 +16,7 @@ class UIDrawable;
 class UIEntity;
 class AnimationSequence;  // #797
 namespace mcrf { class Entity3D; }
+class GridLayer;          // #701
 
 /**
  * ConflictMode - How to handle multiple animations on the same property (#120)
@@ -98,6 +100,9 @@ public:
 
     // Apply this animation to a 3D entity
     void startEntity3D(std::shared_ptr<mcrf::Entity3D> target);
+
+    // #701: apply this animation to a grid layer (ColorLayer, TileLayer, TerminalLayer: "offset")
+    void startLayer(std::shared_ptr<GridLayer> target);
     
     // #802: a queued animation leaving the queue starts now, as an immediate one does: its
     // start value is read again from the target it was started on (a bone component: the
@@ -105,6 +110,12 @@ public:
     // A delta's end is validated again from the new start, as animate() validated it; when
     // it is no longer valid this returns false with the exception set (caller holds the GIL).
     bool recaptureStart();
+
+    // #742/#811: an int animation's ends checked again against its target now that it starts
+    // (the start value was just read): a target's checkIntTarget() (Entity3D: sprite_index,
+    // material[i].sprite_index; a None start, a delta end out of range). False with the
+    // exception set (caller holds the GIL). Every other animation passes.
+    bool checkIntEnds() const;
 
     // Complete the animation immediately (jump to final value)
     void complete();
@@ -140,11 +151,22 @@ public:
     bool isDelta() const { return delta; }
     bool isLooping() const { return loop; }
 
+    // #806: a pose rate. With a hold of h seconds (> 0; 0 = continuous, the default) the
+    // animation shows its eased value sampled only at whole multiples of h on the animation
+    // clock (AnimationManager::clockMicros()), and keeps that sample in between, so animations
+    // with the same hold change on the same frames wherever they started. Before the first
+    // boundary after its start it shows its start value; its end value lands exactly at the
+    // end. The caller validates `seconds` (finite, at least one microsecond).
+    void setHold(double seconds);
+    double getHold() const { return holdSeconds; }
+    bool isHeld() const { return holdMicros > 0; }
+
     // Get raw target pointer for property locking (#120)
     void* getTargetPtr() const {
         if (auto sp = targetWeak.lock()) return sp.get();
         if (auto sp = entityTargetWeak.lock()) return sp.get();
         if (auto sp = entity3dTargetWeak.lock()) return sp.get();
+        if (auto sp = layerTargetWeak.lock()) return sp.get();
         return nullptr;
     }
     
@@ -163,12 +185,23 @@ private:
     std::weak_ptr<UIDrawable> targetWeak;
     std::weak_ptr<UIEntity> entityTargetWeak;
     std::weak_ptr<mcrf::Entity3D> entity3dTargetWeak;
+    std::weak_ptr<GridLayer> layerTargetWeak;   // #701
 
     // #342 - Fast path: a scalar-float animation (targetValue holds float) can
     // interpolate and apply directly, skipping the two per-frame std::variant
     // std::visit dispatches (interpolate() + applyValue()), which profiling
     // showed to be ~13% of the animation hot path. Set once at construction.
     bool isSimpleFloatAnim = false;
+
+    // #806: pose rate (setHold). originMicros is where local time 0 falls on the animation
+    // clock, fixed at the first update after a start (so a chain step that began part way
+    // through a frame is placed where it began).
+    double holdSeconds = 0.0;
+    int64_t holdMicros = 0;
+    bool originSet = false;
+    int64_t originMicros = 0;
+    // The progress (0..1, before easing) of the sample on show now.
+    float heldProgress() const;
     
     // Callback support
     PyObject* pythonCallback = nullptr;  // Python callback function (we own a reference)
@@ -189,6 +222,7 @@ private:
     void applyValue(UIDrawable* target, const AnimationValue& value);
     void applyValue(UIEntity* entity, const AnimationValue& value);
     void applyValue(mcrf::Entity3D* entity, const AnimationValue& value);
+    void applyValue(GridLayer* layer, const AnimationValue& value);
     
     // Trigger callback when animation completes
     void triggerCallback();
@@ -263,6 +297,12 @@ public:
     // Update all animations
     void update(float deltaTime);
 
+    // #806: the animation clock, in whole microseconds: the sum of the frame times update()
+    // was given (each rounded to the microsecond), 0 at startup. Every frame path (doFrame,
+    // step(), advance()) advances animations through update(), so this is the one clock all
+    // animations share; a held animation's boundaries are multiples of its hold on it.
+    int64_t clockMicros() const { return clock_us; }
+
     // Clear all animations (optionally completing them first)
     void clear(bool completeAnimations = false);
 
@@ -314,6 +354,7 @@ private:
     std::vector<std::shared_ptr<Animation>> activeAnimations;
     std::vector<std::shared_ptr<Animation>> pendingAnimations; // Animations to add after update
     bool isUpdating = false; // Flag to track if we're in update loop
+    int64_t clock_us = 0;    // #806: clockMicros()
     AnimationConflictMode defaultConflictMode = AnimationConflictMode::REPLACE;
 
     // Property lock tracking for conflict detection (#120)

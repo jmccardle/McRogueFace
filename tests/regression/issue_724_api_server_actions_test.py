@@ -35,7 +35,6 @@ from api import input_handler
 from api import server as api_server
 
 STEP_SECONDS = 0.016
-DEADLINE_SECONDS = 90.0
 TOKEN = "issue-724-actions-token-0123456789"
 
 failures = []
@@ -91,6 +90,7 @@ mcrfpy.current_scene = scene
 
 frames = [0]          # frames the main thread has completed
 paused = threading.Event()   # the main thread stops stepping while this is set
+is_paused = threading.Event()   # it has stopped
 
 
 # --- raw HTTP client ---------------------------------------------------------------
@@ -103,8 +103,8 @@ class Reply:
         return json.loads(self.body)
 
 
-def request(port, method, path, *, body=None, authed=True, timeout=30):
-    conn = http.client.HTTPConnection("127.0.0.1", port, timeout=timeout)
+def request(port, method, path, *, body=None, authed=True):
+    conn = http.client.HTTPConnection("127.0.0.1", port)
     try:
         headers = {}
         if authed:
@@ -123,9 +123,9 @@ def act(port, payload):
     return request(port, "POST", "/input", body=payload)
 
 
-def raw(port, data, *, timeout=10.0):
+def raw(port, data):
     """Send raw bytes, return everything the server answers before it closes."""
-    sock = socket.create_connection(("127.0.0.1", port), timeout=timeout)
+    sock = socket.create_connection(("127.0.0.1", port))
     try:
         try:
             # NOSIGNAL: the embedded interpreter does not ignore SIGPIPE, and the server
@@ -137,7 +137,7 @@ def raw(port, data, *, timeout=10.0):
         while True:
             try:
                 chunk = sock.recv(65536)
-            except (socket.timeout, ConnectionResetError):
+            except ConnectionResetError:
                 break
             if not chunk:
                 break
@@ -156,11 +156,39 @@ def expect(reply, status, what):
                  f"{what}: expected {status}, got {reply.status} {reply.body[:160]!r}")
 
 
-def wait_frames(count, seconds=10.0):
-    start, end = frames[0], time.monotonic() + seconds
-    while frames[0] < start + count and time.monotonic() < end:
-        time.sleep(0.01)
-    return frames[0] - start
+def wait_until(condition):
+    """Until condition() holds. A condition that never does is a hang, which the test runner
+    reports (tests/hang_watch.py); how long it takes is the machine's business."""
+    while not condition():
+        time.sleep(0.005)
+
+
+def wait_frames(count):
+    """Until the main thread has completed `count` more frames."""
+    end = frames[0] + count
+    wait_until(lambda: frames[0] >= end)
+
+
+def open_connections(server):
+    """{socket: state} of the connections the server has accepted and not finished with."""
+    with server.server._connections_lock:
+        return dict(server.server._connections)
+
+
+class deadlines:
+    """with deadlines(headers=, body=): the server's request deadlines, for connections made
+    inside. NEVER: a check that must be about something else than the deadline."""
+    NEVER = 1e6
+
+    def __init__(self, headers=NEVER, body=NEVER):
+        self.values = headers, body
+
+    def __enter__(self):
+        self.saved = api_server.REQUEST_HEADER_DEADLINE_SECONDS, api_server.REQUEST_DEADLINE_SECONDS
+        api_server.REQUEST_HEADER_DEADLINE_SECONDS, api_server.REQUEST_DEADLINE_SECONDS = self.values
+
+    def __exit__(self, *exc):
+        api_server.REQUEST_HEADER_DEADLINE_SECONDS, api_server.REQUEST_DEADLINE_SECONDS = self.saved
 
 
 # --- offline checks (main thread, before the loop starts) --------------------------
@@ -391,24 +419,42 @@ def check_lock_discipline(port):
         stamps.append(frames[0])
         return real_type(text)
 
+    class FrameClock:
+        """input_handler's `time`: its wait between characters lasts five frames, not seconds."""
+        waits = []
+
+        @classmethod
+        def sleep(cls, seconds):
+            cls.waits.append(seconds)
+            wait_frames(5)     # never ends if the caller holds the frame lock
+
+    real_time = input_handler.time
     mcrfpy.automation.typewrite = timed_type
+    input_handler.time = FrameClock
     try:
         expect(act(port, {"action": "type", "text": "ab", "interval": 0.5}), 200, "type with interval")
     finally:
         mcrfpy.automation.typewrite = real_type
+        input_handler.time = real_time
+    check(FrameClock.waits == [0.5], f"waits for a 0.5 s interval between two characters: {FrameClock.waits}")
     check(len(stamps) == 2 and stamps[1] - stamps[0] >= 5,
-          f"frames between two typed characters 0.5s apart: {stamps} "
-          "(the wait is inside the lock, or the characters were typed in one go)")
+          f"frames between two typed characters, five frames apart: {stamps} "
+          "(the characters were typed in one go)")
 
 
 def check_stop_from_callback(port, state):
     """A Timer callback calls api.stop_server() while a /wait is open."""
     h = request(port, "GET", "/wait?timeout=0").json()["hash"]
-    result = {}
+    result = state["wait_result"] = {}
+    real_hash, polls = api_server.get_scene_hash, []
+
+    def counted_hash():
+        polls.append(1)
+        return real_hash()
 
     def waiter():
         try:
-            conn = http.client.HTTPConnection("127.0.0.1", port, timeout=20)
+            conn = http.client.HTTPConnection("127.0.0.1", port)
             conn.request("GET", f"/wait?timeout=30&scene_hash={h}",
                          headers={"Authorization": f"Bearer {TOKEN}"})
             result["status"] = conn.getresponse().status
@@ -416,74 +462,77 @@ def check_stop_from_callback(port, state):
             result["status"] = repr(exc)
 
     thread = threading.Thread(target=waiter, daemon=True)
-    thread.start()
-    time.sleep(0.5)                          # the request is open and polling
+    api_server.get_scene_hash = counted_hash
+    try:
+        thread.start()
+        wait_until(lambda: len(polls) >= 2)  # the request is open and polling
+    finally:
+        api_server.get_scene_hash = real_hash
     state["stop_requested"] = True
-    check(state["stopped"].wait(10), "stop_server() from a Timer callback did not return in 10s")
-    check(state.get("stop_seconds", 99) < 2.0, f"stop_server() took {state.get('stop_seconds')}s")
-    ahead = wait_frames(10, seconds=5)
-    check(ahead >= 10, f"the game stopped stepping after stop_server(): {ahead} frames in 5s")
-    thread.join(10)
-    check(not thread.is_alive(), "the open /wait never finished")
+    state["stopped"].wait()
+    check(state["wait_open_after_stop"], "stop_server() waited for the open /wait to finish")
+    wait_frames(10)                          # the game goes on
+    thread.join()
     check(result.get("status") in (200, 503) or isinstance(result.get("status"), str),
           f"/wait after stop: {result}")
     check(api.get_server() is None, "stop_server() left a server")
     try:
-        request(port, "GET", "/health", timeout=3)
+        request(port, "GET", "/health")
         check(False, "the stopped server still answers")
     except OSError:
         pass
 
 
 def check_slow_clients(server):
+    """A client that trickles its request holds nobody up, and is cut off by the deadline."""
     port = server.port
-    saved = api_server.REQUEST_DEADLINE_SECONDS
-    # 1.5 s, not the default 5: the server reads the module value as each body starts.
-    api_server.REQUEST_DEADLINE_SECONDS = 1.5
-    try:
-        for kind in ("headers", "body"):
-            closed = {}
 
-            def trickle(kind=kind, closed=closed):
-                sock = socket.create_connection(("127.0.0.1", port), timeout=15)
-                start = time.monotonic()
-                try:
-                    if kind == "headers":
-                        sock.sendall(b"GET /health HTTP/1.1\r\nHost: 127.0.0.1:%d\r\nX-Pad: " % port,
-                                     socket.MSG_NOSIGNAL)
-                    else:
-                        # AUTHENTICATED: when the deadline cuts it off, the server's 400 is
-                        # written to a socket it has shut down. Without MSG_NOSIGNAL that
-                        # write is a SIGPIPE, which ends the game (exit 141); the engine
-                        # leaves SIGPIPE at its default.
-                        sock.sendall(b"POST /input HTTP/1.1\r\nHost: 127.0.0.1:%d\r\n"
-                                     b"Authorization: Bearer %s\r\n"
-                                     b"Content-Type: application/json\r\nContent-Length: 60000\r\n\r\n"
-                                     % (port, TOKEN.encode()), socket.MSG_NOSIGNAL)
-                    # One byte every 0.2s: inside any per-read timeout, never finishing.
-                    while time.monotonic() - start < 10:
-                        sock.sendall(b"a", socket.MSG_NOSIGNAL)
-                        time.sleep(0.2)
-                except OSError:
-                    pass
-                closed["after"] = time.monotonic() - start
-                sock.close()
+    def trickle(kind, stop, closed):
+        sock = socket.create_connection(("127.0.0.1", port))
+        try:
+            if kind == "headers":
+                sock.sendall(b"GET /health HTTP/1.1\r\nHost: 127.0.0.1:%d\r\nX-Pad: " % port,
+                             socket.MSG_NOSIGNAL)
+            else:
+                # AUTHENTICATED: when the deadline cuts it off, the server's 400 is
+                # written to a socket it has shut down. Without MSG_NOSIGNAL that
+                # write is a SIGPIPE, which ends the game (exit 141); the engine
+                # leaves SIGPIPE at its default.
+                sock.sendall(b"POST /input HTTP/1.1\r\nHost: 127.0.0.1:%d\r\n"
+                             b"Authorization: Bearer %s\r\n"
+                             b"Content-Type: application/json\r\nContent-Length: 60000\r\n\r\n"
+                             % (port, TOKEN.encode()), socket.MSG_NOSIGNAL)
+            # A byte now and then, never finishing: only the server ends this (or `stop`).
+            while not stop.is_set():
+                sock.sendall(b"a", socket.MSG_NOSIGNAL)
+                time.sleep(0.05)
+        except OSError:
+            closed.set()
+        sock.close()
 
-            t = threading.Thread(target=trickle, daemon=True)
-            t.start()
-            time.sleep(0.3)
-            began = time.monotonic()
-            r = request(port, "GET", "/health", timeout=10)
-            took = time.monotonic() - began
-            expect(r, 200, f"/health during a trickled {kind}")
-            check(took < 1.0, f"/health took {took:.2f}s while a client trickled its {kind}")
-            t.join(15)
-            check(closed.get("after", 99) < 5.0,
-                  f"the trickling client ({kind}) was still connected after {closed.get('after')}s")
-        time.sleep(0.5)
-        expect(request(port, "GET", "/health"), 200, "/health after the trickled authenticated body")
-    finally:
-        api_server.REQUEST_DEADLINE_SECONDS = saved
+    def start(kind):
+        stop, closed = threading.Event(), threading.Event()
+        t = threading.Thread(target=trickle, args=(kind, stop, closed), daemon=True)
+        t.start()
+        return t, stop, closed
+
+    for kind in ("headers", "body"):
+        with deadlines():       # it is never cut off: others must be served beside it
+            t, stop, closed = start(kind)
+            # Its headers are in, for a body; for headers, the server has the connection.
+            wait_until(lambda: any(s["headers"] == (kind == "body")
+                                   for s in open_connections(server).values()))
+            expect(request(port, "GET", "/health"), 200, f"/health during a trickled {kind}")
+            check(not closed.is_set(), f"the trickled {kind} did not last until /health was answered")
+            stop.set()
+            t.join()
+            wait_until(lambda: not open_connections(server))
+        with deadlines(headers=1.0 if kind == "headers" else deadlines.NEVER, body=1.5):
+            t, stop, closed = start(kind)
+            t.join()            # `stop` is never set: the server's deadline ends it
+            check(closed.is_set(), f"the trickling client ({kind}) was not cut off")
+            wait_until(lambda: not open_connections(server))
+    expect(request(port, "GET", "/health"), 200, "/health after the trickled authenticated body")
 
 
 def check_idle_connections(server):
@@ -491,62 +540,80 @@ def check_idle_connections(server):
     headers is dropped for a new one, and a connection past its headers is not."""
     port = server.port
     cap = api_server.MAX_CONNECTIONS
-    # 16 silent sockets (a request line and no headers), over and over.
-    for round_number in range(3):
-        idle = []
-        for _ in range(cap):
-            sock = socket.create_connection(("127.0.0.1", port))
-            sock.sendall(b"GET /health HTTP/1.1\r\n", socket.MSG_NOSIGNAL)
-            idle.append(sock)
-        time.sleep(0.2)
-        began = time.monotonic()
-        r = request(port, "GET", "/health", timeout=10)
-        took = time.monotonic() - began
-        expect(r, 200, f"/health with {cap} idle connections (round {round_number})")
-        check(took < 1.0, f"/health took {took:.2f}s with {cap} idle connections (round {round_number})")
-        for sock in idle:
-            sock.close()
 
-    # A flood of idle connects from two threads while an authenticated client works.
+    def idle_socket():
+        sock = socket.create_connection(("127.0.0.1", port))
+        sock.sendall(b"GET /health HTTP/1.1\r\n", socket.MSG_NOSIGNAL)
+        return sock
+
+    # Every slot held by a silent socket (a request line and no headers), over and over. With no
+    # header deadline, only dropping one of them can let the request in.
+    for round_number in range(3):
+        with deadlines():
+            idle = [idle_socket() for _ in range(cap)]
+            wait_until(lambda: len(open_connections(server)) == cap)
+            expect(request(port, "GET", "/health"), 200,
+                   f"/health with {cap} idle connections (round {round_number})")
+            for sock in idle:
+                sock.close()
+            wait_until(lambda: not open_connections(server))
+
+    # A flood of idle connects from two threads while an authenticated client works. The server
+    # drops the oldest idle connection, so a client is safe while fewer than `cap` newer ones
+    # arrive before its headers do: the flood is that fast, counted per request, not per second.
+    permits, made, total = threading.Semaphore(0), [0], [0]
+    count_lock = threading.Lock()
     stop_flood = threading.Event()
 
     def flood():
         socks = []
-        while not stop_flood.is_set():
+        while True:
+            permits.acquire()
+            if stop_flood.is_set():
+                break
             try:
-                sock = socket.create_connection(("127.0.0.1", port), timeout=2)
-                sock.sendall(b"GET /health HTTP/1.1\r\n", socket.MSG_NOSIGNAL)
-                socks.append(sock)
-                if len(socks) > 40:
-                    socks.pop(0).close()
+                socks.append(idle_socket())
             except OSError:
                 pass
-            time.sleep(0.002)
+            if len(socks) > 40:
+                socks.pop(0).close()
+            with count_lock:
+                made[0] += 1
         for sock in socks:
             sock.close()
 
-    flooders = [threading.Thread(target=flood, daemon=True) for _ in range(2)]
-    for t in flooders:
-        t.start()
-    time.sleep(0.3)
-    good = 0
-    for _ in range(20):
-        try:
-            if request(port, "GET", "/health", timeout=5).status == 200:
-                good += 1
-        except OSError:
-            pass
-        time.sleep(0.05)
-    stop_flood.set()
-    for t in flooders:
-        t.join(5)
+    def allow(n):
+        total[0] += n
+        permits.release(n)
+
+    def flood_is_through():
+        wait_until(lambda: made[0] == total[0])
+
+    with deadlines():
+        flooders = [threading.Thread(target=flood, daemon=True) for _ in range(2)]
+        for t in flooders:
+            t.start()
+        allow(cap)
+        flood_is_through()
+        good = 0
+        for _ in range(20):
+            allow(cap - 2)
+            try:
+                if request(port, "GET", "/health").status == 200:
+                    good += 1
+            except OSError:
+                pass
+            flood_is_through()
+        stop_flood.set()
+        permits.release(len(flooders))
+        for t in flooders:
+            t.join()
+        wait_until(lambda: not open_connections(server))
     check(good == 20, f"only {good}/20 authenticated requests got through an idle-connect flood")
 
     # Connections that HAVE sent their headers (a POST waiting for its body) are not
     # evicted, so with all slots in use the next connection is turned away...
-    saved = api_server.REQUEST_DEADLINE_SECONDS
-    api_server.REQUEST_DEADLINE_SECONDS = 1.5
-    try:
+    def waiting_bodies():
         waiting = []
         for _ in range(cap):
             sock = socket.create_connection(("127.0.0.1", port))
@@ -554,16 +621,26 @@ def check_idle_connections(server):
                          b"Content-Type: application/json\r\nContent-Length: 100\r\n\r\n"
                          % (port, TOKEN.encode()), socket.MSG_NOSIGNAL)
             waiting.append(sock)
-        time.sleep(0.3)
-        extra = raw(port, b"GET /health HTTP/1.1\r\nHost: 127.0.0.1:%d\r\n\r\n" % port, timeout=3)
+        return waiting
+
+    with deadlines():
+        waiting = waiting_bodies()
+        wait_until(lambda: sum(s["headers"] for s in open_connections(server).values()) == cap)
+        extra = raw(port, b"GET /health HTTP/1.1\r\nHost: 127.0.0.1:%d\r\n\r\n" % port)
         check(extra == b"", f"a connection over the cap was served: {extra[:60]!r}")
-        # ...and the body deadline frees them.
-        time.sleep(2.0)
+        for sock in waiting:
+            sock.close()
+        wait_until(lambda: not open_connections(server))
+    # ...and the body deadline frees them, though the clients stay connected.
+    with deadlines(body=1.5):
+        waiting = waiting_bodies()
+        for sock in waiting:
+            while sock.recv(65536):
+                pass
+        wait_until(lambda: not open_connections(server))
         expect(request(port, "GET", "/health"), 200, "/health after the waiting bodies timed out")
         for sock in waiting:
             sock.close()
-    finally:
-        api_server.REQUEST_DEADLINE_SECONDS = saved
 
 
 def check_expired_request_not_served(server):
@@ -577,11 +654,13 @@ def check_expired_request_not_served(server):
         sock = socket.create_connection(("127.0.0.1", port))
         sock.sendall(b"GET /health HTTP/1.1\r\nHost: 127.0.0.1:%d\r\nAuthorization: Bearer %s\r\nX-Pad: "
                      % (port, TOKEN.encode()), socket.MSG_NOSIGNAL)
-        time.sleep(api_server.REQUEST_HEADER_DEADLINE_SECONDS + 1.0)
+        answer = sock.recv(65536)       # b"": the server's deadline shut the connection
+        wait_until(lambda: not open_connections(server))
         sock.close()
     finally:
         api_server.GameAPIHandler.log_message = real_log
-    check(served == [], f"a request cut off mid-headers was served: {served}")
+    check(answer == b"" and served == [],
+          f"a request cut off mid-headers was served: {served} {answer[:80]!r}")
 
 
 def check_gate_and_transfer_encoding(server):
@@ -614,7 +693,7 @@ def check_gate_and_transfer_encoding(server):
         for t in threads:
             t.start()
         for t in threads:
-            t.join(60)
+            t.join()
     finally:
         mcrfpy.automation.keyDown, mcrfpy.automation.keyUp = real_down, real_up
     check(codes == [200] * len(combos), f"concurrent hotkeys: {codes}")
@@ -671,21 +750,21 @@ def check_stop_with_waiting_request(server):
     """A request waiting for the frame lock when the server stops does not run."""
     port = server.port
     paused.set()
-    time.sleep(0.3)                     # the main thread is no longer stepping
+    is_paused.wait()                    # the main thread is no longer stepping
     result = {}
 
     def waiter():
         try:
-            result["status"] = request(port, "GET", "/scene", timeout=20).status
+            result["status"] = request(port, "GET", "/scene").status
         except OSError as exc:
             result["status"] = repr(exc)
 
     thread = threading.Thread(target=waiter, daemon=True)
     thread.start()
-    time.sleep(0.5)                     # it is inside mcrfpy.lock(), waiting for a frame
+    wait_until(lambda: mcrfpy.get_metrics()["lock_waiting"] == 1)   # inside mcrfpy.lock()
     api.stop_server()
     paused.clear()
-    thread.join(15)
+    thread.join()
     check(result.get("status") == 503,
           f"a request waiting for the lock when the server stopped answered {result.get('status')}, "
           "not 503: it ran after the stop")
@@ -778,9 +857,8 @@ def worker():
 
 def stopper(timer, runtime):
     if state["stop_requested"] and not state["stopped"].is_set():
-        began = time.monotonic()
         api.stop_server()                       # on the main thread, inside a frame
-        state["stop_seconds"] = time.monotonic() - began
+        state["wait_open_after_stop"] = "status" not in state["wait_result"]
         state["stopped"].set()
 
 
@@ -789,16 +867,15 @@ mcrfpy.Timer("stopper", stopper, 20)
 thread = threading.Thread(target=worker, name="api-client", daemon=True)
 thread.start()
 
-deadline = time.monotonic() + DEADLINE_SECONDS
-while not done.is_set() and time.monotonic() < deadline:
+while not done.is_set():
     if paused.is_set():
+        is_paused.set()
         time.sleep(0.01)
         continue
     mcrfpy.step(STEP_SECONDS)
     frames[0] += 1
     time.sleep(0.0005)
 
-check(done.is_set(), f"the client thread did not finish within {DEADLINE_SECONDS:g}s")
 for text in worker_error:
     failures.append("client thread raised:\n" + text)
 

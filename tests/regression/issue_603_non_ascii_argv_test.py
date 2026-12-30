@@ -38,14 +38,11 @@ PROBE = "import sys\nprint('ARGV', ascii(sys.argv), flush=True)\nsys.exit(0)\n"
 WORDS = ["é", "日本語", "\N{SNAKE}", "plain"]
 
 
-def run(args, timeout=30):
+def run(args):
     """Run the engine; bytes in args go through as raw argv bytes."""
     argv = [os.fsencode(engine)] + [a if isinstance(a, bytes) else a.encode("utf-8") for a in args]
-    try:
-        p = subprocess.run(argv, capture_output=True, timeout=timeout, env=env,
-                           cwd=os.path.dirname(engine))
-    except subprocess.TimeoutExpired:
-        return None, "", ""
+    p = subprocess.run(argv, capture_output=True, env=env,
+                       cwd=os.path.dirname(engine))
     return (p.returncode, p.stdout.decode("utf-8", "replace"),
             p.stderr.decode("utf-8", "replace"))
 
@@ -59,7 +56,6 @@ def argv_line(out):
 
 def expect_argv(label, args, expected):
     rc, out, err = run(args)
-    check(rc is not None, f"{label}: exits (no hang)")
     check(rc == 0, f"{label}: exit status 0 (got {rc}); stderr={err[-300:]!r}")
     got = argv_line(out)
     check(got == ascii(expected), f"{label}: sys.argv == {ascii(expected)} (got {got})")
@@ -67,7 +63,6 @@ def expect_argv(label, args, expected):
 
 def expect_init_failure(label, args):
     rc, out, err = run(args)
-    check(rc is not None, f"{label}: exits promptly instead of hanging")
     check(rc == 1, f"{label}: exit status 1 (got {rc})")
     check("frozen_modules" in err, f"{label}: stderr says what failed; stderr={err[-300:]!r}")
     check(argv_line(out) is None, f"{label}: the script did not run")

@@ -60,6 +60,21 @@ void AnimationSequence::collectKeys(std::vector<std::pair<void*, std::string>>& 
     }
 }
 
+void AnimationSequence::applyHold(double seconds)
+{
+    if (holdSet) return;
+    hold = seconds;
+    holdSet = true;
+    for (auto& s : steps) {
+        if (s.type == Step::Type::Animate && !s.holdSet) {
+            s.anim->setHold(seconds);
+            s.holdSet = true;
+        } else if (s.type == Step::Type::Nested) {
+            s.nested->applyHold(seconds);
+        }
+    }
+}
+
 bool AnimationSequence::isActive() const
 {
     const AnimationSequence* root = rootOf();
@@ -250,6 +265,13 @@ AnimationSequence::Adv AnimationSequence::beginStep(Ctx& c, Step& s)
             }
             s.claimed = true;
             s.starter(*s.anim);         // takes its start value now, as animate() does
+            // #742/#811: an int step's ends were checked when the step was built; the value it
+            // starts from may have changed since (a sprite_index now None, a delta end now out
+            // of range): checked again, as a queued animation is (#802).
+            if (!s.anim->checkIntEnds()) {
+                return afterPython(c, nullptr,
+                                   kind == Kind::Chain ? "AnimationChain step" : "AnimationGroup step");
+            }
             return Adv::Running;
         }
         case Step::Type::Delay:

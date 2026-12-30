@@ -100,6 +100,7 @@ void UICircle::setRadius(float r) {
     radius = r;
     shape.setRadius(r);
     shape.setOrigin(r, r);  // Keep origin at center
+    layoutChanged();  // #820
 }
 
 void UICircle::setFillColor(mcrf::Color c) {
@@ -115,6 +116,7 @@ void UICircle::setOutlineColor(mcrf::Color c) {
 void UICircle::setOutline(float t) {
     outline_thickness = t;
     shape.setOutlineThickness(t);
+    layoutChanged();  // #820: the outline is part of the circle's box
 }
 
 void UICircle::render(mcrf::Vector2f offset, mcrf::render::RenderContext& ctx) {
@@ -162,6 +164,16 @@ mcrf::FloatRect UICircle::drawnBounds() const {
     const mcrf::FloatRect b = localBounds();
     const mcrf::Vector2f c = localToParentPoint({0.f, 0.f});
     return mcrf::FloatRect(c.x + b.left, c.y + b.top, b.width, b.height);
+}
+
+// #812: the disc under an affine m is an ellipse centred on m(0, 0). Along x, m maps the point
+// at angle t to a*r*cos(t) + b*r*sin(t), whose extreme is r*hypot(a, b); along y, r*hypot(c, d).
+// Exact for any affine, so a turned, zoomed or (one day) sheared chain needs no special case.
+mcrf::FloatRect UICircle::boundsUnder(const mcrf::render::Affine2D& m) const {
+    const float r = radius + std::max(0.0f, outline_thickness);
+    const mcrf::Vector2f c = m.apply({0.f, 0.f});
+    const float hx = r * std::hypot(m.a, m.b), hy = r * std::hypot(m.c, m.d);
+    return mcrf::FloatRect(c.x - hx, c.y - hy, 2 * hx, 2 * hy);
 }
 
 void UICircle::move(float dx, float dy) {

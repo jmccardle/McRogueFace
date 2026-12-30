@@ -13,6 +13,8 @@
 #include <functional>
 #include <memory>
 #include <string>
+#include <type_traits>
+#include <vector>
 
 namespace mcrf {
 
@@ -66,6 +68,16 @@ bool normalize_anim_property(const Target& t, std::string& name)
     }
 }
 
+// #742: a target may check where an int animation ends (or every frame of a frame list) with
+// checkIntTarget(name, values, frame_list, delta), raising and returning false if assigning
+// would refuse it. Targets without it accept any int.
+template <class Target, class = void>
+struct has_check_int_target : std::false_type {};
+template <class Target>
+struct has_check_int_target<Target, std::void_t<decltype(std::declval<const Target&>()
+    .checkIntTarget(std::declval<const std::string&>(), std::declval<const std::vector<int>&>(),
+                    false, false))>> : std::true_type {};
+
 struct AnimateArgs {
     const char* property = nullptr;
     PyObject* target = nullptr;   // borrowed
@@ -75,10 +87,15 @@ struct AnimateArgs {
     bool loop = false;
     PyObject* callback = nullptr; // borrowed; nullptr for None
     AnimationConflictMode conflict = AnimationConflictMode::REPLACE;
+    double hold = 0.0;            // #806: seconds; 0 = continuous (hold=None)
 };
 
+// #806: a hold= value: None (out = 0, continuous) or a finite number of seconds, at least one
+// microsecond (the animation clock's unit). TypeError for a non-number, ValueError otherwise.
+bool parse_hold(PyObject* value, double& out);
+
 // Parses animate(property, target, duration, easing=None, delta=False, loop=False,
-// callback=None, conflict_mode='replace'). Sets a Python error and returns false on failure.
+// callback=None, conflict_mode='replace', hold=None). Sets a Python error and returns false on failure.
 bool parse_animate_args(PyObject* args, PyObject* kwds, AnimateArgs& out);
 
 // Converts `value` to a target for a property of type `kind`. Raises TypeError naming
@@ -137,6 +154,14 @@ PyObject* animate(const std::shared_ptr<Target>& target, const char* type_name,
         if (a.delta && target->getProperty(property, current)) end += current;
         if (!target->checkVec2Target(property, end)) return nullptr;
     }
+    if constexpr (has_check_int_target<Target>::value) {
+        if (kind == AnimKind::Int) {
+            const bool frames = std::holds_alternative<std::vector<int>>(value);
+            const std::vector<int> ends = frames ? std::get<std::vector<int>>(value)
+                                                 : std::vector<int>{std::get<int>(value)};
+            if (!target->checkIntTarget(property, ends, frames, a.delta)) return nullptr;
+        }
+    }
     if constexpr (has_get_property<Target, AnimVec3>::value) {
         if (kind == AnimKind::Vec3) {
             AnimVec3 end = std::get<AnimVec3>(value);
@@ -149,6 +174,7 @@ PyObject* animate(const std::shared_ptr<Target>& target, const char* type_name,
     }
     auto animation = std::make_shared<Animation>(property, value, a.duration, a.easing,
                                                  a.delta, a.loop, a.callback);
+    if (a.hold > 0.0) animation->setHold(a.hold);   // #806
     if (capture) {   // #797: a chain/group step
         capture->animation = animation;
         capture->target = std::shared_ptr<void>(target);

@@ -724,6 +724,11 @@ void GameEngine::doFrame()
         explicit FrameScope(bool& f) : flag(f), saved(f) { flag = true; }
         ~FrameScope() { flag = saved; }
     } frameScope(in_frame);
+    // #824: one simulation clock. A live (windowed) frame advances it by the frame's dt,
+    // the same dt Scene.update(), the animations and the transitions get, as runSimFrame()
+    // does for step()/advance(); so in play simulation_time is the live clock. Headless,
+    // only step()/advance() move it (a headless --run-forever loop leaves it frozen: #448).
+    if (!headless) advanceSimulationClock(frameTime);
     // #341: simulation metrics belong to this frame's sim pass; render counters are
     // cleared/published around the render pass below.
     metrics.beginSimFrame();
@@ -741,12 +746,12 @@ void GameEngine::doFrame()
         refreshOverlayHover(*windows[i]);   // #730: overlay content changed under a still pointer
         if (McRFPy_API::exitPending()) return;
     }
-    testTimers(headless ? simulation_time : runtime.elapsedMilliseconds());
+    testTimers(simulation_time);   // #824: the simulation clock, windowed and headless
     if (McRFPy_API::exitPending()) return;
     // #550: blink phases of terminal layers, on the timers' clock (no-op unless one blinks)
-    TerminalLayer::tickAll(headless ? simulation_time : runtime.elapsedMilliseconds());
+    TerminalLayer::tickAll(simulation_time);
     // #730: the native widgets' presentation timing (tooltip delay), on the same clock
-    mcrf::WidgetClock::tickAll(headless ? simulation_time : runtime.elapsedMilliseconds());
+    mcrf::WidgetClock::tickAll(simulation_time);
 
     // Update Python scenes
     {
@@ -849,6 +854,18 @@ void GameEngine::doFrame()
     if (McRFPy_API::shouldExit()) {
         running = false;
     }
+}
+
+// #824: a live frame's advance of the simulation clock. The clock is whole milliseconds;
+// the sub-millisecond rest of each dt is carried to the next frame, so the clock is always
+// the summed frame dt truncated to whole ms and never drifts from it.
+void GameEngine::advanceSimulationClock(float dt)
+{
+    if (!(dt > 0.0f)) return;   // a zero (or non-finite) dt is no time
+    simulation_carry_ms += static_cast<double>(dt) * 1000.0;
+    const double whole = std::floor(simulation_carry_ms);
+    simulation_carry_ms -= whole;
+    simulation_time += static_cast<int>(whole);
 }
 
 bool GameEngine::advanceTransition(mcrf::EngineWindow& w, float dt)
@@ -1060,7 +1077,8 @@ void GameEngine::testTimers(int now)
 // #497 - mcrfpy.keyboard reports what the event stream says, not the hardware. A key event
 // carries the modifiers in effect for it (the backend reports them, automation computes
 // them), and that value stands until the next key event. A window
-// that loses focus stops receiving key releases, so it also forgets what was held.
+// that loses focus stops receiving key releases, so it also forgets what was held, after
+// routeEvent has delivered their releases (#815, releaseHeldKeys).
 //
 // #549: this is also where held keys are tracked. A KeyPressed for a key already held is an
 // auto-repeat. Forgetting the held set on focus loss matters: a key released while the
@@ -1109,10 +1127,27 @@ void GameEngine::noteKeyModifiers(mcrf::WindowInput& in, const mcrf::platform::R
 // when an exit is pending; only the callback is skipped then (#557).
 void GameEngine::noteFocus(mcrf::EngineWindow& w, bool gained)
 {
+    if (w.input.unfocus_pending) {
+        // #821: the loss began earlier (beginFocusLoss). Its FocusLost owes on_unfocus. A gain
+        // before it (a release's callback called automation.gainFocus()) cancels the loss: the
+        // callbacks never saw it as a change, so neither callback runs.
+        w.input.unfocus_pending = false;
+        w.input.focused = gained;
+        if (gained || McRFPy_API::exitPending()) return;
+        PyWindow::call_focus_callback(w, false);
+        return;
+    }
     if (gained == w.input.focused) return;
     w.input.focused = gained;
     if (McRFPy_API::exitPending()) return;
     PyWindow::call_focus_callback(w, gained);
+}
+
+void GameEngine::beginFocusLoss(mcrf::EngineWindow& w)
+{
+    if (!w.input.focused) return;   // already unfocused: a repeated FocusLost changes nothing
+    w.input.focused = false;
+    w.input.unfocus_pending = true;
 }
 
 bool GameEngine::devToolsOwnKeyboard() const
@@ -1304,9 +1339,76 @@ void GameEngine::routeKey(mcrf::WindowInput& in, const mcrf::InputEvent& ev)
     if (auto* pyscene = dynamic_cast<PyScene*>(current.get())) pyscene->routeFocusChain(ev);
 }
 
+bool GameEngine::releaseHeldKeys(mcrf::WindowInput& in, bool injected)
+{
+    // A window that loses focus never receives the releases of the keys held at that moment, so
+    // the engine delivers them, each as the real release would go (#815). Non-modifier keys go
+    // first, with the modifiers as held then; then the modifier keys, each release clearing its
+    // own bit (noteKeyModifiers), as a real one does. A release's callback may press another key
+    // (automation.keyDown): the game saw that PRESSED, so it gets its RELEASED too, in another
+    // round, until nothing is held. A callback that presses a key in every round would never let
+    // focus go; after kMaxRounds that is an error (fail early), and what is still held is
+    // forgotten without a release, as before #815.
+    using Owner = mcrf::WindowInput::KeyOwner;
+    constexpr int kMaxRounds = 16;
+    auto modifier = [](int c) { return c >= mcrf::Key::LControl && c <= mcrf::Key::RSystem; };
+    for (int round = 0; round < kMaxRounds; ++round) {
+        std::vector<mcrf::Key> keys;
+        for (int c = 0; c < mcrf::Key::KeyCount; ++c)
+            if (in.keys_held[c] && !modifier(c)) keys.push_back(static_cast<mcrf::Key>(c));
+        if (in.unknown_key_owner != Owner::None) keys.push_back(mcrf::Key::Unknown);
+        for (int c = 0; c < mcrf::Key::KeyCount; ++c)
+            if (in.keys_held[c] && modifier(c)) keys.push_back(static_cast<mcrf::Key>(c));
+        if (keys.empty()) return true;
+        for (const mcrf::Key k : keys) {
+            const bool tracked = k != mcrf::Key::Unknown;
+            // a callback may have released it already (automation.keyUp in an earlier handler)
+            if (tracked ? !in.keys_held[k] : in.unknown_key_owner == Owner::None) continue;
+            mcrf::platform::RawEvent release;
+            release.type = RawType::KeyReleased;
+            release.key = k;
+            release.mods = in.mods;
+            routeEvent(release, injected, in.id);
+            if (tracked) in.focus_released[k] = true;
+            else in.unknown_focus_released = true;
+            if (McRFPy_API::exitPending()) return false;   // #557/#569: no further deliveries
+        }
+    }
+    PyErr_Format(PyExc_RuntimeError,
+                 "focus loss: a key was pressed during each of %d rounds of releasing the held "
+                 "keys (an on_key that presses a key when one is released?); the keys still held "
+                 "are forgotten without a RELEASED", kMaxRounds);
+    mcrf::print_callback_error("on_key (focus-loss release)");
+    return !McRFPy_API::exitPending();
+}
+
 void GameEngine::routeEvent(const mcrf::platform::RawEvent& event, bool injected, mcrf::WindowId window)
 {
     mcrf::WindowInput& in = windowInput(window);
+    // #821: every release a focus loss causes is delivered with window.focused False: the
+    // platform's (from_focus_loss: SDL releases the held keys before it reports the loss), then
+    // releaseHeldKeys' and the capture's (processEvent), then on_unfocus.
+    if (event.type == RawType::FocusLost ||
+        (event.type == RawType::KeyReleased && event.from_focus_loss))
+        beginFocusLoss(GameEngine::window(window));
+    if (event.type == RawType::FocusLost && !releaseHeldKeys(in, injected)) {
+        // #815: a release's callback asked to exit. The held state is forgotten and the focus
+        // recorded all the same; no other callback runs (noteFocus skips on_unfocus).
+        noteKeyModifiers(in, event);
+        noteFocus(GameEngine::window(window), false);
+        return;
+    }
+    if (event.type == RawType::KeyPressed || event.type == RawType::KeyReleased) {
+        // #815: the real release of a key already released on focus loss is not a second one.
+        const bool tracked = event.key >= 0 && event.key < mcrf::Key::KeyCount;
+        const bool stale = tracked ? in.focus_released[event.key] : in.unknown_focus_released;
+        if (tracked) in.focus_released[event.key] = false;
+        else in.unknown_focus_released = false;
+        if (stale && event.type == RawType::KeyReleased) {
+            noteKeyModifiers(in, event);   // the modifiers it reports still stand (#497)
+            return;
+        }
+    }
     noteKeyModifiers(in, event);                 // #497/#549: before any filtering
     const bool dev = filterDevInput(in, event);  // #496/#503: dev-tool hotkeys and console focus
     // #613: a key a dev tool took is not held for the game, nor (#730, D2) the repeat of a key
@@ -2092,8 +2194,20 @@ void GameEngine::setFramerateLimit(unsigned int limit)
 }
 
 void GameEngine::setGameResolution(mcrf::EngineWindow& w, unsigned int width, unsigned int height) {
+    const bool changed = w.game_resolution != mcrf::Vector2u(width, height);
     w.game_resolution = mcrf::Vector2u(width, height);
     w.updateViewport();
+    // #749: a scene's own children live in the game resolution (the box `align` uses, the main
+    // window's): the ones that keep themselves inside it re-fit, in every scene (one not shown
+    // yet is shown at the new resolution).
+    if (!changed || &w != &mainWindow()) return;
+    std::vector<std::shared_ptr<UIDrawable>> tops;
+    for (auto& [name, scene] : scenes)
+        if (scene && scene->ui_elements) tops.insert(tops.end(), scene->ui_elements->begin(), scene->ui_elements->end());
+    for (auto& d : tops) {   // a copy: a re-fit's on_resize may change the lists
+        if (McRFPy_API::exitPending()) return;
+        if (d) d->containerResized();
+    }
 }
 
 void GameEngine::setViewportMode(mcrf::EngineWindow& w, ViewportMode mode) {

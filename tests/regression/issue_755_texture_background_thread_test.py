@@ -66,16 +66,13 @@ with tempfile.TemporaryDirectory() as tmp:
 
     thread = threading.Thread(target=worker)
     thread.start()
-    assert ready.wait(30), "the worker thread never started"
+    ready.wait()
     # step() opens the lock's window once per frame; a window that passes before the worker
-    # is waiting in lock() grants nothing, so keep stepping until it is done or a wall-clock
-    # deadline passes (a step count alone raced the thread's start: 2 runs in 5 failed).
-    deadline = time.monotonic() + 30
-    while thread.is_alive() and time.monotonic() < deadline:
+    # is waiting in lock() grants nothing, so keep stepping until it is done (a
+    # step count raced the thread's start: 2 runs in 5 failed).
+    while thread.is_alive():
         mcrfpy.step(0.016)
         time.sleep(0.001)   # hand the GIL to the worker between frames
-    thread.join(5)
-    assert not thread.is_alive(), "the worker never got the lock"
     assert "error" not in result, f"creating textures on the worker raised {result['error']}"
     on_thread = shot(result["scene"], os.path.join(tmp, "thread.png"))
     if on_thread != on_main:

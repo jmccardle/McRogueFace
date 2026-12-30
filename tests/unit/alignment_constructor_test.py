@@ -31,11 +31,14 @@ print("Test 3: Caption with align constructor arg...")
 parent3 = mcrfpy.Frame(pos=(0, 0), size=(400, 300))
 cap = mcrfpy.Caption(text="Test", align=mcrfpy.Alignment.TOP_CENTER, margin=20)
 parent3.children.append(cap)
-# Should be centered horizontally, 20px from top
-if abs(cap.y - 20) < 0.1:
+# Its line box (#820: advance wide, from the line's top, ascent above the baseline) is centred
+# horizontally, 20px from the top; with the default baseline TOP the line's top is pos.y
+line_top = cap.baseline_y - cap.ascent
+if abs(line_top - 20) < 0.1 and abs(cap.x + cap.advance / 2 - 200) < 0.1:
     print("  PASS: Caption align constructor arg works")
 else:
-    print(f"  FAIL: Expected y=20, got y={cap.y}")
+    print(f"  FAIL: Expected the line box centred at y=20, got top {line_top}, x {cap.x}, "
+          f"advance {cap.advance} (pos {cap.pos})")
     sys.exit(1)
 
 print("Test 4: Sprite with align constructor arg...")

@@ -199,6 +199,7 @@ public:
     mcrf::FloatRect layoutBounds() const { return sprite.layoutBounds(); }
     void move(float dx, float dy) { sprite.move(dx, dy); position.x += dx; position.y += dy; }
     void resize(float w, float h) { /* Entities don't support direct resizing */ }
+    void assignSize(mcrf::Vector2f s) { resize(s.x, s.y); }   // the drawables' resize() path (#820)
     
     static PyObject* at(PyUIEntityObject* self, PyObject* args, PyObject* kwds);
     static PyObject* index(PyUIEntityObject* self, PyObject* Py_UNUSED(ignored));
@@ -313,7 +314,7 @@ namespace mcrfpydef {
                             "    x (float): X grid position override (tile coords). Default: 0\n"
                             "    y (float): Y grid position override (tile coords). Default: 0\n"
                             "    sprite_offset (tuple): Pixel offset for oversized sprites. Default: (0, 0)\n"
-                            "    sprite_grid (list): Per-tile sprite indices for composite entities. Default: None\n\n"
+                            "    labels (iterable of str): Labels for collision and targeting. Default: none\n\n"
                             "Attributes:\n"
                             "    pos (Vector): Pixel position relative to grid (requires grid attachment)\n"
                             "    x, y (float): Pixel position components (requires grid attachment)\n"

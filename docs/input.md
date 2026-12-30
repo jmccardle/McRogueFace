@@ -97,9 +97,11 @@ The engine hit-tests the scene from the top down, exactly as it draws:
 - a drawable is hit where it is drawn: its shape (a Circle's disc, a Line's thick segment, an
   Arc's ring), its rotation and its `origin` included (section 8);
 - children are above their parent, and among siblings a higher `z_index` is above;
+- children are drawn and hit in their parent's local space, so a turned parent turns its
+  children with it (section 8);
 - a drawable that is not `visible`, and everything inside it, takes no input;
-- children outside a Frame with `clip_children=True`, or outside a Grid, cannot be hit there;
-  children outside a Frame that does not clip can;
+- children outside a Frame drawn through a texture (`clip_children=True`, `cache_subtree`, a
+  shader), or outside a Grid, cannot be hit there; children outside a plain Frame can;
 - the scene's `pos` moves the hit-test as it moves the drawing, and a scene with
   `visible = False` takes no pointer input.
 
@@ -222,10 +224,11 @@ the press, and the return rule is unchanged; only the panel's `z_index` moves. A
 
 Every position a handler receives is in game coordinates; every drawable's `pos` is in its
 parent's. `drawable.to_local(pos)` turns a game point into the drawable's own space (`(0, 0)` is
-its `pos` while unrotated) and `drawable.to_global(pos)` does the reverse, with exactly the
+its top-left, and `origin` is at its `pos`) and `drawable.to_global(pos)` does the reverse, with exactly the
 transform the hit test uses: each ancestor's position, rotation and origin, a `ScrollView`'s
 scroll, a Grid's camera and `scene.pos`. `global_position` and `global_bounds` use the same
-transform. [widgets.md](widgets.md), section 9, has a tested example.
+transform; `global_bounds` takes the drawable's own shape through it, so under turned parents
+it is the box of what is drawn, as tight as `bounds` (#812). [widgets.md](widgets.md), section 9, has a tested example.
 
 ---
 
@@ -271,6 +274,11 @@ with no cell handlers, and it is already the new cell inside `on_cell_enter(cell
 `on_cell_exit(cell_pos)` (None in the last exit). A drawable with a hover handler that covers
 the Grid takes the pointer off its cells. The wheel never reaches `on_cell_click`: in the Grid's
 `on_scroll`, read `hovered_cell`.
+
+A Grid's own `children` are placed in grid-world pixels and take its camera: they pan with
+`center`, turn with `camera_rotation` and grow with `zoom` (grid contents are pixel-scaled,
+#812), and they are hit where they are drawn. UI that must keep its size on screen goes in a
+sibling Frame ([grid-coordinate-spaces.md](grid-coordinate-spaces.md)).
 
 ---
 
@@ -354,6 +362,85 @@ truthy value. A press, its repeats and its release are routed separately. Typed 
 same path through `scene.on_text(text)` and the drawables' `on_text(text)`, except that the text
 of a keystroke whose key `scene.on_key` consumed never reaches the focused drawable (a hotkey
 such as "i" does not also type an "i").
+
+**Every press gets its release, focus loss included.** A window that loses focus never hears
+about the keys released while it is in the background, so they are released when the focus
+goes: every key still held gets one `RELEASED`, routed exactly as a real release would be (the
+scene, then the focused drawable; a key the developer tools took stays theirs). These arrive
+before `window.on_unfocus()` runs. Ordinary keys come first, with `mcrfpy.keyboard`'s modifiers
+as they were held; then the modifier keys themselves, each clearing its own modifier. A
+`RELEASED` handler that presses another key (`automation.keyDown`) gets that key's release too,
+before `on_unfocus()`. A handler that makes another scene current during these releases sends
+the rest to the new scene, as real releases after a switch go. When the player comes back with
+a key still down, its real release is not delivered a second time, and the key is not
+"repeating": the next event of it is a `PRESSED`. So a hold-to-act control (start on `PRESSED`,
+commit on `RELEASED`) needs no `on_unfocus` handler of its own to avoid getting stuck.
+
+**A release the focus loss caused reads `mcrfpy.window.focused` as `False`.** Every one of them
+(the keys' releases above and the mouse capture's, section 3), on every platform and on the web
+for both a canvas and a window blur, is delivered after the window is already unfocused, and
+`on_unfocus()` comes after them all. A release the player really made while the window had the
+focus reads `True`. So a control that should *cancel* rather than act when the player switches
+away tells the two apart in its own handler:
+
+<!-- recipe: hold_cancel -->
+```python
+scene = mcrfpy.Scene("pour")
+mcrfpy.current_scene = scene
+poured, cancelled = [], []
+
+
+def on_key(key, action):
+    if key != mcrfpy.Key.SPACE:
+        return False
+    if action == mcrfpy.InputState.RELEASED:
+        if mcrfpy.window.focused:
+            poured.append("pour")        # the player let go
+        else:
+            cancelled.append("cancel")   # the window lost the focus with Space held
+    return True
+
+
+scene.on_key = on_key
+```
+
+On the web the game reads its keys from the page's canvas, so the window's focus is the
+canvas's: a click on another element of the page (a text field, the playground's editor) is a
+focus loss as alt-tab is, with its releases and `on_unfocus()`, and `mcrfpy.window.focused` is
+`False` until the canvas is clicked again (`on_focus()`), even though the browser window still
+has the focus.
+
+**How long a key was held** is a difference of the engine's own counters, `mcrfpy.metrics`:
+save them at the `PRESSED` and subtract at the `RELEASED`. `current_frame` counts frames, windowed
+or under `step()`; a key pressed and released between the same two frames was held 0 frames.
+`simulation_time_ms` is the simulation clock, the one timers run on: in a windowed game each frame
+advances it by its `dt`, so it is the duration in play; headless only `step()`/`advance()` move it,
+so in a test it is the deterministic duration. `runtime` is wall-clock seconds, for comparison. No
+`Timer` and no `time.monotonic()` is needed, and a read builds no dict (`get_metrics()` has them all
+at once).
+
+<!-- recipe: hold_time -->
+```python
+scene = mcrfpy.Scene("charge")
+mcrfpy.current_scene = scene
+metrics = mcrfpy.metrics
+pressed_at = {}   # key -> (frame, simulated ms, wall seconds) at its PRESSED
+holds = []        # (frames, simulated ms, wall seconds) for each release
+
+
+def on_key(key, action):
+    if action == mcrfpy.InputState.PRESSED:
+        pressed_at[key] = (metrics.current_frame, metrics.simulation_time_ms, metrics.runtime)
+    elif action == mcrfpy.InputState.RELEASED and key in pressed_at:
+        frame, sim_ms, seconds = pressed_at.pop(key)
+        holds.append((metrics.current_frame - frame,
+                      metrics.simulation_time_ms - sim_ms,
+                      metrics.runtime - seconds))
+    return False
+
+
+scene.on_key = on_key
+```
 
 Each scene has at most one focused drawable, `scene.focused`. It changes:
 
@@ -464,6 +551,95 @@ card.on_click = lambda pos, button, action: hits.append(action) or True
 `card.bounds` is now `((120, 80), (40, 80))`: the turned card is 40 wide and 80 tall, around
 the same centre.
 
+### Children turn with their parent
+
+A drawable's placement (`pos`, `origin`, `rotation`) applies to everything inside it. A Frame's
+children are placed in its local space (`(0, 0)` is its top-left) and turn with it about its
+`origin`, on every path: plain, `clip_children`, `cache_subtree`, a shader, a fading `opacity`.
+Clicks, hover, the wheel, `to_local` / `to_global` and `global_bounds` follow. So a container
+that tips over, like a beaker, is built once, upright, and turned as one; set `origin` to the
+point it pivots about:
+
+<!-- recipe: rotate_children -->
+```python
+scene = mcrfpy.Scene("lab")
+beaker = mcrfpy.Frame(pos=(300, 300), size=(60, 100), fill_color=(0, 0, 0, 0),
+                      outline=2, outline_color=(200, 200, 200))
+beaker.origin = (30, 100)        # the middle of its base: it tips over its foot
+liquid = mcrfpy.Frame(pos=(0, 40), size=(60, 60), fill_color=(60, 120, 220))
+beaker.children.append(liquid)
+for y in (20, 40, 60, 80):       # graduations, drawn upright in the beaker's own space
+    beaker.children.append(mcrfpy.Line(start=(0, y), end=(12, y), thickness=1))
+scene.children.append(beaker)
+mcrfpy.current_scene = scene
+touched = []
+liquid.on_click = lambda pos, button, action: touched.append(action) or True
+
+beaker.rotation = 30             # the liquid and the graduations tip with it
+```
+
+The liquid's centre is now drawn at `liquid.to_global((30, 30))`, and that is where it is
+clicked; where it stood before the beaker tipped, it is not.
+
+**Keeping something upright: make it a sibling.** A child always turns with its parent. A label
+that must stay level while its container turns goes beside the container, not inside it, and
+is placed from a point of the turned container:
+
+<!-- recipe: upright_sibling -->
+```python
+scene = mcrfpy.Scene("compass")
+dial = mcrfpy.Frame(pos=(200, 200), size=(120, 120), fill_color=(40, 40, 60))
+dial.origin = (60, 60)           # turns about its centre, which pos places
+needle = mcrfpy.Frame(pos=(56, 10), size=(8, 50), fill_color=(220, 40, 40))
+dial.children.append(needle)     # a child: turns with the dial
+label = mcrfpy.Caption(text="N", pos=(0, 0))
+scene.children.extend([dial, label])   # a sibling: stays upright
+mcrfpy.current_scene = scene
+
+
+def place_label():
+    p = dial.to_global((60, 4))  # a point of the turned dial, in game coordinates
+    label.pos = (p.x, p.y)
+
+
+dial.rotation = 90
+place_label()                    # call it again whenever the dial turns
+```
+
+For a group that should move together but not turn, put the turning part and the upright part
+in an unrotated holder Frame and turn only the inner one. The same rule holds for a Grid's
+children, which take the Grid's camera and `zoom` (section 4); and for particles, which are
+kept in their emitter's parent space, so they swing with a turning parent (a world-space
+emitter is a sibling of the thing that turns).
+
+`clip_children` (with a child), `cache_subtree` and a shader draw the frame through a
+box-sized texture. They place and turn children exactly as the plain path does, but clip them
+to the box (outside it they are neither drawn nor hit), and they cannot show a positive
+`outline`, which is drawn outside the box: the first such frame drawn issues one
+`mcrfpy.RenderWarning` per run.
+
+**Alignment and origin (#792, #820).** `align` places the drawable's box, not `pos`: at
+rotation 0 the box (a Frame's or Sprite's size; a Circle's, Arc's or Line's extent; a Caption's
+line box, below) goes where the alignment and margins say, and `pos` is set to its top-left plus
+`S · origin`. So an aligned drawable with `origin` at its centre is still centred, and `rotation`
+turns it in place there.
+
+A Caption is aligned by its font's **line box**, not by its ink: horizontally its `advance`
+from `pos.x`, vertically from the first line's top (`ascent` above its baseline) to the last
+line's bottom (`descent` below its baseline), `line_height` apart, all at its `font_size`. The
+letters do not matter, so a row of captions of one font and size aligned to one edge ("ace",
+"Tg", "xyz") shares a baseline, and an aligned caption whose text changes keeps it. Its
+`baseline` setting does not move an aligned caption either. This box is not `bounds`: `bounds`,
+`w` and `h` are still what is drawn (the ink, outline included), which can stick out of the line
+box by a side bearing or an outline.
+
+An aligned drawable realigns whenever its box changes: a new `align`, margin or `origin`; the
+parent resizing; `realign()`; and its own size: a Caption's `text`, `font_size`, `outline` or
+`baseline`, a Sprite's `scale` / `scale_x` / `scale_y` or `texture`, `w` / `h` / `size` /
+`resize()`, a Circle's `radius` or `outline`, an Arc's `radius` or `thickness`, a Line's
+`thickness` or end points, and animations of any of them. A drawable that is not aligned never
+moves. Writing `pos` moves an aligned drawable until the next realignment.
+
 ---
 
 ## 9. Tests and automation
@@ -472,6 +648,16 @@ the same centre.
 `mouseUp`, `moveTo`, `scroll`, `keyDown`, `keyUp`, `typeText`. They work headless and inside
 callbacks, and the handlers they reach run before the call returns. The recipes in this guide
 are tested that way (`tests/integration/input_guide_recipes_test.py`).
+
+### Frame order
+
+One frame runs, in this order: the simulation clock advances by the frame's `dt` (windowed; headless
+`step(dt)`/`advance()` advance it), `Timer` callbacks, `Scene.update(dt)` (a `Scene` subclass's
+method; `dt` in seconds), animations, then the frame's input (windowed), then drawing. Timers,
+`update` and animations all run on that one clock (`mcrfpy.metrics.simulation_time_ms`). So timers,
+`update` and animations see the input of the previous frame, and drawing includes this frame's
+input. For per-frame logic (polling `mouse.pos`, moving things) override `Scene.update(dt)`
+instead of making a 16 ms `Timer`: it runs once per frame, whatever the frame rate.
 
 ---
 
@@ -490,7 +676,13 @@ are tested that way (`tests/integration/input_guide_recipes_test.py`).
 | `term.mouse(pos, MouseButton.SCROLL_*)` | `term.scroll(pos, delta)` |
 | An Arc's or a Grid's `origin` was only its rotation pivot (it did not move `pos`'s point) | It is the anchor, as for every other drawable: `pos` places `origin`. Add `origin` to `pos` to keep it where it was |
 | A rotated Arc or Line turned about its parent's or the screen's (0, 0) | About its own `origin`, which sits at `pos` |
-| A Frame's children (no `clip_children`/`cache_subtree`) sat at `pos`, not at the frame's top-left, when it had an `origin` | At the unrotated frame's top-left, where `clip_children` puts them too |
+| A Frame's children (no `clip_children`/`cache_subtree`) sat at `pos`, not at the frame's top-left, when it had an `origin` | At the frame's top-left, in its local space, as with `clip_children` |
+| Children of a rotated Frame stayed upright at the unrotated box's top-left, unless `clip_children`, `cache_subtree` or a shader was on (then they turned) | They turn with the frame about its `origin` on every path, and are hit where drawn (#812). **To keep one upright, make it a sibling** placed with `container.to_global(...)` (section 8) |
+| A Grid's children at `zoom != 1` moved with the zoom but kept their size (and were hit at the zoomed size) | Grid contents are pixel-scaled: a child's size grows with `zoom`, like an entity's sprite, and it is hit where drawn. UI that must keep its on-screen size goes in a sibling Frame placed with `to_global` |
+| `Drawable.rotate_with_camera` (stored, never used) | Removed |
+| `clip_children` / `cache_subtree` / a shader silently dropped a Frame's positive `outline` | Still dropped (it is outside the box-sized texture), and the first one drawn issues a `mcrfpy.RenderWarning` once per run |
+| `ScrollView.scroll_to` and `content_size` ignored rotation and `origin` between the view and the drawable | Both use what is drawn, through every ancestor |
+| An aligned drawable with an `origin` was drawn shifted by `-S·origin` from its aligned place, and an aligned Caption's glyphs landed past the margin (alignment placed `pos`) | Alignment places the drawn box (a Caption's glyph box); `pos` is its top-left plus `S·origin`. Drop any margin compensation for `origin` |
 | `scene.pos` was ignored by clicks; an invisible scene took clicks | Both honoured |
 | `global_position` / `global_bounds` added up the parents' positions | They use the hit test's transform (rotation, a ScrollView's scroll, a Grid's camera, `scene.pos`); `to_local` / `to_global` convert any point |
 | Keys reached only `scene.on_key` / `on_text` | Then the focused drawable and its ancestors (section 7); `scene.on_key` returns `True` for the keys it owns once a widget is focused |

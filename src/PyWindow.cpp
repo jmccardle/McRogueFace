@@ -878,13 +878,18 @@ PyGetSetDef PyWindow::getsetters[] = {
          "Headless, automation.gainFocus() delivers the event."), NULL},
     {"on_unfocus", (getter)get_on_unfocus, (setter)set_on_unfocus,
      MCRF_PROPERTY(on_unfocus, "Called with no arguments when the window loses keyboard focus (Callable | None), "
-         "for example to pause the game. Default None. Fires once per change, after hover state "
-         "is cleared and held keys are forgotten. Headless, automation.loseFocus() delivers the event."), NULL},
+         "for example to pause the game. Default None. Fires once per change, after every key still held "
+         "has had its RELEASED delivered (to the owner its press found), the mouse capture's releases "
+         "are delivered and hover state is cleared; window.focused is already False during those releases. "
+         "Headless, automation.loseFocus() delivers the event."), NULL},
     {"focused", (getter)get_focused, NULL,
      MCRF_PROPERTY(focused, "Whether the window has keyboard focus (bool, read-only), as the focus events "
          "last reported it. Windowed, it starts from the window system's answer when the window is "
          "created (it can start False, then on_focus fires once the window is given focus); "
-         "headless starts True, and automation.loseFocus()/gainFocus() change it."), NULL},
+         "headless starts True, and automation.loseFocus()/gainFocus() change it. On the web it is the "
+         "page canvas's focus (the canvas has the keys): False while another element of the page has it. "
+         "A RELEASED caused by focus loss (a key held then, the mouse capture's release) reads False, "
+         "so `if action == RELEASED and not window.focused` tells it from a real release."), NULL},
     {"console_key", (getter)get_console_key, (setter)set_console_key,
      MCRF_PROPERTY(console_key, "Key that toggles the developer console (Key, or None for no hotkey). "
          "Default Key.GRAVE. Takes effect immediately; while it is a dev hotkey neither its key "

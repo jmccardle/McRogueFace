@@ -88,7 +88,7 @@ with tempfile.TemporaryDirectory() as tmp:
     tmp = Path(tmp).resolve()
     game = tmp / "game"
     r = subprocess.run([str(ENGINE), "-m", "mcrf_project", "init", str(game)], cwd=str(tmp),
-                       capture_output=True, text=True, timeout=120,
+                       capture_output=True, text=True,
                        env=dict(os.environ, XDG_DATA_HOME=str(tmp / "nodata")))
     check(r.returncode == 0, "init works (%d)%s" % (r.returncode, "" if r.returncode == 0 else "\n" + r.stdout + r.stderr))
     project = Project(game)

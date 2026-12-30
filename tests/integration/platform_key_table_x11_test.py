@@ -73,7 +73,7 @@ with x.Display() as d:
     # starts, so both backends read the same map.
     import subprocess
     subprocess.run(["xmodmap", "-e", "keycode 191 = F13", "-e", "keycode 192 = F14",
-                    "-e", "keycode 193 = F15"], env=d.env, check=True, timeout=30)
+                    "-e", "keycode 193 = F15"], env=d.env, check=True)
     total = 2 * (len(KEYSYMS) + len(ALIASES) + 2 + len(NUMLOCK_DIGITS) + 1)
     rc, lines, err = d.run_child(CHILD % (KEYSYMS, ALIASES, NUMLOCK_DIGITS, total))
 

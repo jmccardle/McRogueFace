@@ -41,7 +41,7 @@ if not ENGINE.is_file():
 ENV = {k: v for k, v in os.environ.items() if k not in ("DISPLAY", "WAYLAND_DISPLAY")}
 
 
-def run(args, script=None, timeout=60):
+def run(args, script=None):
     """Run the null engine in build-null/ (its assets/ and lib/), optionally with a script."""
     with tempfile.TemporaryDirectory() as tmp:
         cmd = [str(ENGINE)] + args
@@ -50,12 +50,12 @@ def run(args, script=None, timeout=60):
             path.write_text(script)
             cmd = [a.replace("{script}", str(path)) for a in cmd]
         proc = subprocess.run(cmd, cwd=str(ENGINE.parent), env=ENV, capture_output=True,
-                              text=True, timeout=timeout)
+                              text=True)
     return proc
 
 
 # 1. No graphics, window or audio library.
-readelf = subprocess.run(["readelf", "-d", str(ENGINE)], capture_output=True, text=True, timeout=60)
+readelf = subprocess.run(["readelf", "-d", str(ENGINE)], capture_output=True, text=True)
 needed = re.findall(r"\(NEEDED\)\s+Shared library: \[([^\]]+)\]", readelf.stdout)
 if not needed:
     fail("readelf found no DT_NEEDED in %s: %s" % (ENGINE, readelf.stderr))
@@ -165,7 +165,7 @@ cases = [
     ("--screenshot", ["--headless", "--screenshot", "shot.png", "--exec", "{script}"], NO_RASTERIZER),
 ]
 for name, args, needle in cases:
-    p = run(args, SCENE, timeout=30)
+    p = run(args, SCENE)
     if p.returncode != 1:
         fail("%s: exit %d, expected 1 (a negative status is a crash):\n%s"
              % (name, p.returncode, p.stderr[-2000:]))
@@ -174,7 +174,7 @@ for name, args, needle in cases:
     print("  ok: %s exits 1: %s" % (name, [l for l in p.stderr.splitlines() if needle in l][0]))
 
 # #732 S1: --capabilities runs on the null build, with no window system
-p = run(["--capabilities"], timeout=30)
+p = run(["--capabilities"])
 if (p.returncode != 0 or not re.search(r"^  backend +null$", p.stdout, re.M)
         or not re.search(r"^  window_borderless +no: this build has no window system", p.stdout, re.M)):
     fail("--capabilities on the null build (exit %d):\n%s\n%s" % (p.returncode, p.stdout, p.stderr[-2000:]))

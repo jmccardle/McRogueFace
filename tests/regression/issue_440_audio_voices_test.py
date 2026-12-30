@@ -23,6 +23,10 @@ import sys
 import tempfile
 import wave
 
+UNIT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "unit")
+sys.path.insert(0, UNIT)
+import _audio_pipe  # noqa: E402
+
 failures = []
 
 
@@ -39,26 +43,24 @@ def metrics():
     return m["audio_sources"], m["audio_playing"]
 def threads():
     return len(os.listdir("/proc/self/task"))
-def run_until_quiet(limit=3.0):
-    t0 = time.monotonic()
-    while metrics()[1] and time.monotonic() - t0 < limit:
-        time.sleep(0.01)
-        mcrfpy.step(0.01)
 def report(**kw):
     for k, v in kw.items():
         print("R %s=%r" % (k, v))
 '''
 
 
-def run(body, *flags, wav=None):
-    """Run PRELUDE+body in a child engine; return (returncode, stderr, results)."""
+def run(body, *flags, wav=None, clocked=False):
+    """Run PRELUDE+body in a child engine; return (returncode, stderr, results).
+
+    clocked: the child's audio device plays only what the child reads (_audio_pipe.py), so
+    nothing it plays ends before the child says."""
     with tempfile.TemporaryDirectory() as d:
         script = os.path.join(d, "child.py")
         with open(script, "w") as f:
-            f.write(PRELUDE + "WAV = %r\n" % wav + body + "\nsys.exit(0)\n")
-        env = dict(os.environ, SDL_AUDIO_DRIVER="dummy")
+            f.write(PRELUDE + "WAV = %r\nUNIT = %r\n" % (wav, UNIT) + body + "\nsys.exit(0)\n")
+        env = _audio_pipe.environment(d) if clocked else dict(os.environ, SDL_AUDIO_DRIVER="dummy")
         p = subprocess.run([sys.executable, *flags, "--exec", script],
-                           capture_output=True, text=True, timeout=60, env=env)
+                           capture_output=True, text=True, env=env)
     results = {}
     for line in p.stdout.splitlines():
         if line.startswith("R "):
@@ -78,15 +80,23 @@ def make_wav(path, seconds=0.2, rate=22050):
 
 
 FIRE_AND_FORGET = r'''
+sys.path.insert(0, UNIT)
+import _audio_pipe
+device = _audio_pipe.Device()
+sources, playing = metrics()          # the device's own
 b = mcrfpy.SoundBuffer.tone(440, 0.2)
 mcrfpy.Sound(b).play()
 playing_after_drop = metrics()
-run_until_quiet()
-report(playing_after_drop=playing_after_drop, after_finish=metrics())
+device.play(int(0.2 * _audio_pipe.RATE) + _audio_pipe.IN_FLIGHT + _audio_pipe.PERIOD)
+mcrfpy.step(0.01)                     # stopped sounds are swept once per frame
+after = metrics()
+report(playing_after_drop=(playing_after_drop[0] - sources, playing_after_drop[1] - playing),
+       after_finish=(after[0] - sources, after[1] - playing))
 '''
 
+# Long tones: these are stopped, and must not end before that on a machine that takes its time.
 VARIED = r'''
-b = mcrfpy.SoundBuffer.tone(440, 0.2)
+b = mcrfpy.SoundBuffer.tone(440, 60.0)
 s = mcrfpy.Sound(b)
 s.pitch, s.volume = 1.0, 50.0
 drawn = s.play_varied(pitch_range=0.3, volume_range=10.0)
@@ -126,7 +136,7 @@ report(sources_after_del=metrics()[0])
 
 AUDIO_ON_OPENS = r'''
 before = threads()
-s = mcrfpy.Sound(mcrfpy.SoundBuffer.tone(440, 0.1))
+s = mcrfpy.Sound(mcrfpy.SoundBuffer.tone(440, 60.0))
 s.play()
 report(new_threads=threads() - before, playing=s.playing)
 '''
@@ -138,7 +148,7 @@ def main():
         make_wav(wav)
 
         print("#440 fire-and-forget plays to the end, then is freed")
-        rc, err, r = run(FIRE_AND_FORGET, "--headless", "--audio-on")
+        rc, err, r = run(FIRE_AND_FORGET, "--headless", "--audio-on", clocked=True)
         check(rc == 0, "child exited cleanly")
         check(r.get("playing_after_drop") == (1, 1),
               "Sound(...).play() is retained after its wrapper is dropped: %r"

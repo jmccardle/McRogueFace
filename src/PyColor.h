@@ -56,8 +56,8 @@ namespace mcrfpydef {
         .tp_flags = Py_TPFLAGS_DEFAULT,
         .tp_doc = PyDoc_STR(
             "Color(r: int, g: int, b: int, a: int = 255)\n"
-            "Color(rgba: tuple[int, int, int] | tuple[int, int, int, int])\n"
-            "Color(color: str, a: int = 255)\n"
+            "Color(rgba: tuple[int, int, int] | tuple[int, int, int, int], /)\n"
+            "Color(color: str, /, a: int = 255)\n"
             "\n"
             "RGBA color representation.\n"
             "\n"

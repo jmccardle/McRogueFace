@@ -37,8 +37,10 @@ def shot(name):
     return read_png(path, *CROP)
 
 
-def bbox(img, rgb, region):
-    """Bounding box (x0, y0, x1, y1) of pixels exactly `rgb` inside region, or None."""
+def bbox(img, rgb, region, loose=False):
+    """Bounding box (x0, y0, x1, y1) of pixels exactly `rgb` inside region, or None. `loose`:
+    pixels that are mostly magenta (a caption scaled by zoom (#812) is filtered, so no pixel
+    keeps the exact colour)."""
     w, h, ch, px = img
     x0, y0, x1, y1 = region
     assert x1 <= w and y1 <= h, "region %s is outside the decoded crop %dx%d" % (region, w, h)
@@ -46,7 +48,8 @@ def bbox(img, rgb, region):
     for y in range(y0, y1):
         for x in range(x0, x1):
             i = (y * w + x) * ch
-            if tuple(px[i:i + 3]) == rgb:
+            c = tuple(px[i:i + 3])
+            if (c[0] > 120 and c[2] > 120 and c[1] < 100) if loose else c == rgb:
                 xs.append(x)
                 ys.append(y)
     if not xs:
@@ -110,10 +113,11 @@ for label, center, zoom in CASES[:3]:
                        fill_color=mcrfpy.Color(*MAGENTA))
     c.outline = 0
     grid.children.append(c)
-    box = bbox(shot("caption_%s" % zoom), MAGENTA, GRID_REGION)
+    box = bbox(shot("caption_%s" % zoom), MAGENTA, GRID_REGION, loose=True)
     ex = expected(center, zoom)
-    # Glyph ink starts a few pixels inside the caption's box (bearing, line gap).
-    ok = box is not None and 0 <= box[0] - ex[0] <= 8 and 0 <= box[1] - ex[1] <= 16
+    # Glyph ink starts a few pixels inside the caption's box (bearing, line gap), which
+    # zoom enlarges with the rest of the caption (#812).
+    ok = box is not None and 0 <= box[0] - ex[0] <= 8 * zoom and 0 <= box[1] - ex[1] <= 16 * zoom
     check(ok, "%s: caption ink at %s, box origin expected %s" % (label, box and box[:2], ex))
 
 print("=" * 50)

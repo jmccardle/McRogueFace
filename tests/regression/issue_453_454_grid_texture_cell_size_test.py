@@ -112,13 +112,9 @@ print("TILESPRITE", mcrfpy.GridData(grid_size=(2, 2)).layer("tilesprite").textur
 '''
 env = {k: v for k, v in os.environ.items() if k not in ("DISPLAY", "WAYLAND_DISPLAY")}
 env["SDL_AUDIO_DRIVER"] = "dummy"
-try:
-    out = subprocess.run([sys.executable, "-c", probe], capture_output=True, text=True,
-                         timeout=30, env=env, cwd=os.path.dirname(sys.executable))
-    text = out.stdout + out.stderr
-    rc = out.returncode
-except subprocess.TimeoutExpired:
-    text, rc = "", None
+out = subprocess.run([sys.executable, "-c", probe], capture_output=True, text=True, env=env, cwd=os.path.dirname(sys.executable))
+text = out.stdout + out.stderr
+rc = out.returncode
 check(rc == 0, "the probe runs with no display (rc=%s)%s" % (rc, "" if rc == 0 else "\n" + text[-500:]))
 check(text.count("DATA None (1.0, 1.0) 1 1") == 2,
       "GridData() and GridData(layers=None): no texture, cell size 1x1")

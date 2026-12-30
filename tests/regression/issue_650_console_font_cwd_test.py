@@ -18,7 +18,6 @@ import subprocess
 import sys
 import tempfile
 
-DETECTOR_TIMEOUT = 30 * float(os.environ.get("MCRF_TIMEOUT_MULTIPLIER", "1"))
 
 CHILD = r'''
 import mcrfpy, sys
@@ -36,12 +35,7 @@ with tempfile.TemporaryDirectory(prefix="mcrf_font_", dir=os.getcwd()) as tmp:
     path = os.path.join(tmp, "child.py")
     with open(path, "w") as fh:
         fh.write(CHILD)
-    try:
-        p = subprocess.run([sys.executable, "--exec", path], capture_output=True, text=True,
-                           timeout=DETECTOR_TIMEOUT, cwd=tmp, stdin=subprocess.DEVNULL)
-    except subprocess.TimeoutExpired:
-        print("FAIL: windowed child hung")
-        sys.exit(1)
+    p = subprocess.run([sys.executable, "--exec", path], capture_output=True, text=True, cwd=tmp, stdin=subprocess.DEVNULL)
 
 failures = []
 if p.returncode != 0 or "RAN" not in p.stdout:

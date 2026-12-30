@@ -20,10 +20,11 @@ func set_scale :: set_scale(multiplier: float) -> None
 func start_benchmark :: start_benchmark() -> None
 func step :: step(dt: float = None) -> float
 
-=== MODULE SINGLETONS / CONSTANTS (5) ===
+=== MODULE SINGLETONS / CONSTANTS (6) ===
 const capabilities: Capabilities
 const config: EngineConfig
 const keyboard: Keyboard
+const metrics: Metrics
 const mouse: Mouse
 const window: Window
 
@@ -268,7 +269,7 @@ submodule clipboard
   DONE = 0
   TARGET = 2
 
-=== FROZEN TYPES (44) ===
+=== FROZEN TYPES (46) ===
 [AStarPath]
   prop destination: Vector (ro)
   prop origin: Vector (ro)
@@ -305,7 +306,6 @@ submodule clipboard
   prop parent: Any (rw)
   prop pos: Any (rw)
   prop radius: float (rw)
-  prop rotate_with_camera: bool (rw)
   prop rotation: float (rw)
   prop start_angle: float (rw)
   prop thickness: float (rw)
@@ -314,7 +314,7 @@ submodule clipboard
   prop x: float (rw)
   prop y: float (rw)
   prop z_index: int (rw)
-  meth animate :: animate(property: str, target: Any, duration: float, easing=None, delta=False, loop=False, callback=None, conflict_mode='replace') -> Animation
+  meth animate :: animate(property: str, target: Any, duration: float, easing=None, delta=False, loop=False, callback=None, conflict_mode='replace', hold=None) -> Animation
   meth focus :: focus() -> None
   meth move :: move(dx, dy) or (delta) -> None
   meth realign :: realign() -> None
@@ -379,7 +379,7 @@ submodule clipboard
   prop x: float (rw)
   prop y: float (rw)
   prop z_index: int (rw)
-  meth animate :: animate(property: str, target: Any, duration: float, easing=None, delta=False, loop=False, callback=None, conflict_mode='replace') -> Animation
+  meth animate :: animate(property: str, target: Any, duration: float, easing=None, delta=False, loop=False, callback=None, conflict_mode='replace', hold=None) -> Animation
   meth focus :: focus() -> None
   meth move :: move(dx, dy) or (delta) -> None
   meth realign :: realign() -> None
@@ -450,7 +450,6 @@ submodule clipboard
   prop outline_color: Color (rw)
   prop parent: Any (rw)
   prop pos: Any (rw)
-  prop rotate_with_camera: bool (rw)
   prop rotation: float (rw)
   prop shader: Any (rw)
   prop size: Any (ro)
@@ -462,7 +461,7 @@ submodule clipboard
   prop x: float (rw)
   prop y: float (rw)
   prop z_index: Any (rw)
-  meth animate :: animate(property: str, target: Any, duration: float, easing=None, delta=False, loop=False, callback=None, conflict_mode='replace') -> Animation
+  meth animate :: animate(property: str, target: Any, duration: float, easing=None, delta=False, loop=False, callback=None, conflict_mode='replace', hold=None) -> Animation
   meth focus :: focus() -> None
   meth move :: move(dx, dy) or (delta) -> None
   meth realign :: realign() -> None
@@ -501,14 +500,13 @@ submodule clipboard
   prop parent: Any (rw)
   prop pos: Vector (rw)
   prop radius: float (rw)
-  prop rotate_with_camera: bool (rw)
   prop rotation: float (rw)
   prop vert_margin: float (rw)
   prop visible: bool (rw)
   prop x: float (rw)
   prop y: float (rw)
   prop z_index: int (rw)
-  meth animate :: animate(property: str, target: Any, duration: float, easing=None, delta=False, loop=False, callback=None, conflict_mode='replace') -> Animation
+  meth animate :: animate(property: str, target: Any, duration: float, easing=None, delta=False, loop=False, callback=None, conflict_mode='replace', hold=None) -> Animation
   meth focus :: focus() -> None
   meth move :: move(dx, dy) or (delta) -> None
   meth realign :: realign() -> None
@@ -529,8 +527,10 @@ submodule clipboard
   prop grid: Grid | None (rw)
   prop grid_size: tuple (ro)
   prop name: str (ro)
+  prop offset: Vector (rw)
   prop visible: bool (rw)
   prop z_index: int (rw)
+  meth animate :: animate(property: str, target: Any, duration: float, easing=None, delta=False, loop=False, callback=None, conflict_mode='replace', hold=None) -> Animation
   meth apply_gradient :: apply_gradient(source: HeightMap, range: tuple, color_low: Color, color_high: Color) -> ColorLayer
   meth apply_perspective :: apply_perspective(entity: Entity, visible: Color | None = None, discovered: Color | None = None, unknown: Color | None = None) -> None
   meth apply_ranges :: apply_ranges(source: HeightMap, ranges: list) -> ColorLayer
@@ -638,7 +638,7 @@ submodule clipboard
   prop x: float (rw)
   prop y: float (rw)
   meth add_label :: add_label(label: str) -> None
-  meth animate :: animate(property: str, target: Any, duration: float, easing=None, delta=False, loop=False, callback=None, conflict_mode='replace') -> Animation
+  meth animate :: animate(property: str, target: Any, duration: float, easing=None, delta=False, loop=False, callback=None, conflict_mode='replace', hold=None) -> Animation
   meth at :: at(x: int, y: int) -> GridPoint | None
   meth die :: die() -> None
   meth find_path :: find_path(target, diagonal_cost: float = 1.41, collide: str = None) -> AStarPath | None
@@ -688,7 +688,6 @@ submodule clipboard
   prop outline_color: Color (rw)
   prop parent: Any (rw)
   prop pos: Vector (rw)
-  prop rotate_with_camera: bool (rw)
   prop rotation: float (rw)
   prop shader: Any (rw)
   prop size: Any (rw)
@@ -699,7 +698,7 @@ submodule clipboard
   prop x: float (rw)
   prop y: float (rw)
   prop z_index: Any (rw)
-  meth animate :: animate(property: str, target: Any, duration: float, easing=None, delta=False, loop=False, callback=None, conflict_mode='replace') -> Animation
+  meth animate :: animate(property: str, target: Any, duration: float, easing=None, delta=False, loop=False, callback=None, conflict_mode='replace', hold=None) -> Animation
   meth focus :: focus() -> None
   meth move :: move(dx, dy) or (delta) -> None
   meth realign :: realign() -> None
@@ -747,7 +746,6 @@ submodule clipboard
   prop perspective_enabled: bool (rw)
   prop pos: Vector (rw)
   prop render_cell_size: Vector (ro)
-  prop rotate_with_camera: bool (rw)
   prop rotation: float (rw)
   prop shader: Any (rw)
   prop size: Vector (rw)
@@ -762,7 +760,7 @@ submodule clipboard
   prop y: float (rw)
   prop z_index: int (rw)
   prop zoom: float (rw)
-  meth animate :: animate(property: str, target: Any, duration: float, easing=None, delta=False, loop=False, callback=None, conflict_mode='replace') -> Animation
+  meth animate :: animate(property: str, target: Any, duration: float, easing=None, delta=False, loop=False, callback=None, conflict_mode='replace', hold=None) -> Animation
   meth center_camera :: center_camera(pos: tuple = None) -> None
   meth focus :: focus() -> None
   meth move :: move(dx, dy) or (delta) -> None
@@ -838,7 +836,6 @@ submodule clipboard
   prop perspective_enabled: bool (rw)
   prop pos: Vector (rw)
   prop render_cell_size: Vector (ro)
-  prop rotate_with_camera: bool (rw)
   prop rotation: float (rw)
   prop shader: Any (rw)
   prop size: Vector (rw)
@@ -853,7 +850,7 @@ submodule clipboard
   prop y: float (rw)
   prop z_index: int (rw)
   prop zoom: float (rw)
-  meth animate :: animate(property: str, target: Any, duration: float, easing=None, delta=False, loop=False, callback=None, conflict_mode='replace') -> Animation
+  meth animate :: animate(property: str, target: Any, duration: float, easing=None, delta=False, loop=False, callback=None, conflict_mode='replace', hold=None) -> Animation
   meth center_camera :: center_camera(pos: tuple = None) -> None
   meth focus :: focus() -> None
   meth move :: move(dx, dy) or (delta) -> None
@@ -933,7 +930,6 @@ submodule clipboard
   prop origin: Vector (rw)
   prop parent: Any (rw)
   prop pos: Vector (rw)
-  prop rotate_with_camera: bool (rw)
   prop rotation: float (rw)
   prop start: Any (rw)
   prop thickness: Any (rw)
@@ -942,7 +938,7 @@ submodule clipboard
   prop x: float (rw)
   prop y: float (rw)
   prop z_index: Any (rw)
-  meth animate :: animate(property: str, target: Any, duration: float, easing=None, delta=False, loop=False, callback=None, conflict_mode='replace') -> Animation
+  meth animate :: animate(property: str, target: Any, duration: float, easing=None, delta=False, loop=False, callback=None, conflict_mode='replace', hold=None) -> Animation
   meth focus :: focus() -> None
   meth move :: move(dx, dy) or (delta) -> None
   meth realign :: realign() -> None
@@ -982,6 +978,38 @@ submodule clipboard
   meth clear_meshes :: clear_meshes() -> None
   meth mesh :: mesh(id: int, /) -> MeshInstance
   meth place_blocking_auto :: place_blocking_auto(model: Model3D, pos: tuple[float, float, float], rotation: float = 0.0, scale: float | tuple[float, float, float] = 1.0, walkable: bool = False, transparent: bool = False) -> tuple[tuple[int, int], tuple[int, int]]
+[Metrics]
+  prop animation_time: float (ro)
+  prop audio_playing: int (ro)
+  prop audio_sources: int (ro)
+  prop avg_frame_time: float (ro)
+  prop current_frame: int (ro)
+  prop draw_calls: int (ro)
+  prop entities_rendered: int (ro)
+  prop entity_render_time: float (ro)
+  prop fov_overlay_time: float (ro)
+  prop fps: int (ro)
+  prop frame_time: float (ro)
+  prop grid_cells_rendered: int (ro)
+  prop grid_chunks_repainted: int (ro)
+  prop grid_render_time: float (ro)
+  prop lock_admissions: int (ro)
+  prop lock_waiting: int (ro)
+  prop lock_windows: int (ro)
+  prop mesh_chunks_culled: int (ro)
+  prop mesh_chunks_total: int (ro)
+  prop mesh_chunks_visible: int (ro)
+  prop mesh_terrain_draws: int (ro)
+  prop python_time: float (ro)
+  prop runtime: float (ro)
+  prop simulation_time_ms: int (ro)
+  prop total_entities: int (ro)
+  prop ui_elements: int (ro)
+  prop visible_elements: int (ro)
+  prop voxel_buffer_reallocations: int (ro)
+  prop voxel_grids_drawn: int (ro)
+  prop voxel_upload_bytes: int (ro)
+  prop voxel_uploads: int (ro)
 [Mouse]
   prop capture: Drawable | None (ro)
   prop desktop_pos: Vector | None (ro)
@@ -1031,6 +1059,7 @@ submodule clipboard
   prop h: float (rw)
   prop horiz_margin: float (rw)
   prop hovered: bool (ro)
+  prop keep_inside: bool (rw)
   prop margin: float (rw)
   prop minimizable: bool (rw)
   prop minimized: bool (rw)
@@ -1043,6 +1072,7 @@ submodule clipboard
   prop on_key: Callable | None (rw)
   prop on_minimize: Callable | None (rw)
   prop on_move: Callable | None (rw)
+  prop on_resize: Callable | None (rw)
   prop on_scroll: Callable | None (rw)
   prop on_text: Callable | None (rw)
   prop on_unfocus: Callable | None (rw)
@@ -1061,7 +1091,7 @@ submodule clipboard
   prop x: float (rw)
   prop y: float (rw)
   prop z_index: int (rw)
-  meth animate :: animate(property: str, target: Any, duration: float, easing=None, delta=False, loop=False, callback=None, conflict_mode='replace') -> Animation
+  meth animate :: animate(property: str, target: Any, duration: float, easing=None, delta=False, loop=False, callback=None, conflict_mode='replace', hold=None) -> Animation
   meth bring_to_front :: bring_to_front() -> None
   meth close :: close() -> None
   meth focus :: focus() -> None
@@ -1071,6 +1101,10 @@ submodule clipboard
   meth to_global :: to_global(pos: Vector) -> Vector
   meth to_local :: to_local(pos: Vector) -> Vector
   meth unfocus :: unfocus() -> None
+[RenderWarning]
+  prop args: Any (rw)
+  meth add_note :: Add a note to the exception
+  meth with_traceback :: Set self.__traceback__ to tb and return self.
 [Scene]
   prop active: bool (ro)
   prop children: UICollection (ro)
@@ -1086,6 +1120,7 @@ submodule clipboard
   meth realign :: realign() -> None
   meth register :: register() -> None
   meth unregister :: unregister() -> None
+  meth update :: update(dt: float) -> None
 [ScrollView]
   prop align: Any (rw)
   prop bounds: tuple (ro)
@@ -1121,7 +1156,6 @@ submodule clipboard
   prop outline_color: Color (rw)
   prop parent: Any (rw)
   prop pos: Vector (rw)
-  prop rotate_with_camera: bool (rw)
   prop rotation: float (rw)
   prop scroll: Vector (rw)
   prop scrollbars: str (rw)
@@ -1135,7 +1169,7 @@ submodule clipboard
   prop x: float (rw)
   prop y: float (rw)
   prop z_index: Any (rw)
-  meth animate :: animate(property: str, target: Any, duration: float, easing=None, delta=False, loop=False, callback=None, conflict_mode='replace') -> Animation
+  meth animate :: animate(property: str, target: Any, duration: float, easing=None, delta=False, loop=False, callback=None, conflict_mode='replace', hold=None) -> Animation
   meth focus :: focus() -> None
   meth move :: move(dx, dy) or (delta) -> None
   meth realign :: realign() -> None
@@ -1205,7 +1239,6 @@ submodule clipboard
   prop origin: Vector (rw)
   prop parent: Any (rw)
   prop pos: Vector (rw)
-  prop rotate_with_camera: bool (rw)
   prop rotation: float (rw)
   prop scale: float (rw)
   prop scale_x: float (rw)
@@ -1219,7 +1252,7 @@ submodule clipboard
   prop x: float (rw)
   prop y: float (rw)
   prop z_index: Any (rw)
-  meth animate :: animate(property: str, target: Any, duration: float, easing=None, delta=False, loop=False, callback=None, conflict_mode='replace') -> Animation
+  meth animate :: animate(property: str, target: Any, duration: float, easing=None, delta=False, loop=False, callback=None, conflict_mode='replace', hold=None) -> Animation
   meth focus :: focus() -> None
   meth move :: move(dx, dy) or (delta) -> None
   meth realign :: realign() -> None
@@ -1277,7 +1310,7 @@ submodule clipboard
   prop x: float (rw)
   prop y: float (rw)
   prop z_index: int (rw)
-  meth animate :: animate(property: str, target: Any, duration: float, easing=None, delta=False, loop=False, callback=None, conflict_mode='replace') -> Animation
+  meth animate :: animate(property: str, target: Any, duration: float, easing=None, delta=False, loop=False, callback=None, conflict_mode='replace', hold=None) -> Animation
   meth clear :: clear() -> None
   meth copy :: copy() -> bool
   meth cut :: cut() -> bool
@@ -1342,7 +1375,7 @@ submodule clipboard
   prop x: float (rw)
   prop y: float (rw)
   prop z_index: int (rw)
-  meth animate :: animate(property: str, target: Any, duration: float, easing=None, delta=False, loop=False, callback=None, conflict_mode='replace') -> Animation
+  meth animate :: animate(property: str, target: Any, duration: float, easing=None, delta=False, loop=False, callback=None, conflict_mode='replace', hold=None) -> Animation
   meth clear :: clear() -> None
   meth copy :: copy() -> bool
   meth cut :: cut() -> bool
@@ -1455,9 +1488,11 @@ submodule clipboard
   prop grid: Grid | None (rw)
   prop grid_size: tuple (ro)
   prop name: str (ro)
+  prop offset: Vector (rw)
   prop texture: Texture | None (rw)
   prop visible: bool (rw)
   prop z_index: int (rw)
+  meth animate :: animate(property: str, target: Any, duration: float, easing=None, delta=False, loop=False, callback=None, conflict_mode='replace', hold=None) -> Animation
   meth apply_ranges :: apply_ranges(source: HeightMap, ranges: list) -> TileLayer
   meth apply_threshold :: apply_threshold(source: HeightMap, range: tuple, tile: int) -> TileLayer
   meth at :: at(pos: tuple | Vector) or (x: int, y: int) -> int
@@ -1538,7 +1573,7 @@ submodule clipboard
   prop x: float (rw)
   prop y: float (rw)
   prop z_index: int (rw)
-  meth animate :: animate(property: str, target: Any, duration: float, easing=None, delta=False, loop=False, callback=None, conflict_mode='replace') -> Animation
+  meth animate :: animate(property: str, target: Any, duration: float, easing=None, delta=False, loop=False, callback=None, conflict_mode='replace', hold=None) -> Animation
   meth collapse :: collapse(node: TreeNode, all: bool = False) -> None
   meth expand :: expand(node: TreeNode, all: bool = False) -> bool
   meth expanded :: expanded(node: TreeNode) -> bool
@@ -1596,6 +1631,7 @@ submodule clipboard
 === EXPERIMENTAL TYPES (NOT FROZEN) (24) ===
 [AnimationChain]
   prop duration: float (ro)
+  prop hold: float | None (ro)
   prop loop: bool (ro)
   prop running: bool (ro)
   meth complete :: complete() -> None
@@ -1603,6 +1639,7 @@ submodule clipboard
   meth stop :: stop() -> None
 [AnimationGroup]
   prop duration: float (ro)
+  prop hold: float | None (ro)
   prop loop: bool (ro)
   prop running: bool (ro)
   meth complete :: complete() -> None
@@ -1646,6 +1683,7 @@ submodule clipboard
   prop grid_pos: Any (rw)
   prop idle_clip: str (rw)
   prop is_moving: bool (ro)
+  prop material_cells: Any (ro)
   prop model: Model3D | None (rw)
   prop move_speed: float (rw)
   prop name: str (rw)
@@ -1659,7 +1697,7 @@ submodule clipboard
   prop scale_x: float (rw)
   prop scale_y: float (rw)
   prop scale_z: float (rw)
-  prop sprite_index: int (rw)
+  prop sprite_index: int | None (rw)
   prop unlit: bool (rw)
   prop viewport: Viewport3D | None (ro)
   prop visible: bool (rw)
@@ -1668,16 +1706,18 @@ submodule clipboard
   prop world_x: float (rw)
   prop world_y: float (rw)
   prop world_z: float (rw)
-  meth animate :: animate(property: str, target: Any, duration: float, easing: Easing | str | None = None, delta: bool = False, loop: bool = False, callback: Callable[..., Any] | None = None, conflict_mode: str = 'replace') -> Animation
+  meth animate :: animate(property: str, target: Any, duration: float, easing: Easing | str | None = None, delta: bool = False, loop: bool = False, callback: Callable[..., Any] | None = None, conflict_mode: str = 'replace', hold: float | None = None) -> Animation
   meth at :: at(x: int, z: int) -> dict[str, bool]
   meth clear_bone_pose :: clear_bone_pose(bone: str | int | None = None) -> None
   meth clear_path :: clear_path() -> None
   meth find_path :: find_path(target: tuple[int, int] | Vector | Entity3D, diagonal_cost: float = 1.41) -> AStarPath | None
   meth follow_path :: follow_path(path: list[tuple[int, int]] | AStarPath, /, *, append: bool = False) -> None
   meth get_bone_pose :: get_bone_pose(bone: str | int) -> tuple[tuple[float, float, float, float] | None, tuple[float, float, float] | None, tuple[float, float, float] | None]
+  meth material_cell :: material_cell(material: str | int) -> int | None
   meth path_to :: path_to(x: int, z: int) -> list
   meth set_bone_pose :: set_bone_pose(bone: str | int, rotation: tuple[float, float, float, float] | None = None, translation: tuple[float, float, float] | None = None, scale: tuple[float, float, float] | None = None) -> None
   meth set_bone_poses :: set_bone_poses(indices: Sequence[int] | Buffer, rotations: Sequence[tuple[float, float, float, float]] | Buffer | None = None, translations: Sequence[tuple[float, float, float]] | Buffer | None = None, scales: Sequence[tuple[float, float, float]] | Buffer | None = None) -> None
+  meth set_material_cell :: set_material_cell(material: str | int, cell: int | None) -> None
   meth teleport :: teleport(x: int, z: int) -> None or teleport(*, pos: tuple[int, int]) -> None
   meth to_world :: to_world(point: tuple[float, float, float] = (0.0, 0.0, 0.0)) -> tuple[float, float, float]
   meth update_visibility :: update_visibility() -> None
@@ -1709,16 +1749,18 @@ submodule clipboard
   prop bone_rest: Any (ro)
   prop bounds: Any (ro)
   prop has_skeleton: bool (ro)
+  prop material_names: Any (ro)
   prop mesh_count: int (ro)
   prop name: str (ro)
   prop texture: Texture | None (rw)
+  prop textures: Any (ro)
   prop triangle_count: int (ro)
   prop vertex_count: int (ro)
   meth bone_index :: bone_index(name: str) -> int
   meth cone :: cone(radius: float = 0.5, height: float = 1.0, segments: int = 12, color: Color | tuple[int, int, int] | tuple[int, int, int, int] | str | None = None) -> Model3D
   meth cube :: cube(size: float = 1.0, color: Color | tuple[int, int, int] | tuple[int, int, int, int] | str | None = None) -> Model3D
   meth cylinder :: cylinder(radius: float = 0.5, height: float = 1.0, segments: int = 12, color: Color | tuple[int, int, int] | tuple[int, int, int, int] | str | None = None) -> Model3D
-  meth from_mesh :: from_mesh(vertices: Sequence[tuple[float, float, float]] | Buffer, faces: Sequence[Sequence[int]] | Buffer, *, face_colors: Color | tuple[int, int, int] | tuple[int, int, int, int] | str | None | Sequence[Color | tuple[int, int, int] | tuple[int, int, int, int] | str] = None, vertex_colors: Sequence[Color | tuple[int, int, int] | tuple[int, int, int, int] | str] | None = None, uvs: Sequence[Sequence[tuple[float, float]] | None] | None = None, normals: Sequence[tuple[float, float, float]] | Buffer | None = None, smooth: bool = False, unlit: bool | Sequence[bool] | None = None, texture: Texture | None = None, name: str = 'mesh', bones: Sequence[tuple[str, int] | tuple[str, int, tuple[float, float, float]] | tuple[str, int, tuple[float, float, float], tuple[float, float, float, float]] | tuple[str, int, tuple[float, float, float], tuple[float, float, float, float], tuple[float, float, float]]] | None = None, joints: Sequence[Sequence[int]] | Buffer | None = None, weights: Sequence[Sequence[float]] | Buffer | None = None) -> Model3D
+  meth from_mesh :: from_mesh(vertices: Sequence[tuple[float, float, float]] | Buffer, faces: Sequence[Sequence[int]] | Buffer, *, face_colors: Color | tuple[int, int, int] | tuple[int, int, int, int] | str | None | Sequence[Color | tuple[int, int, int] | tuple[int, int, int, int] | str] = None, vertex_colors: Sequence[Color | tuple[int, int, int] | tuple[int, int, int, int] | str] | None = None, uvs: Sequence[Sequence[tuple[float, float]] | None] | None = None, normals: Sequence[tuple[float, float, float]] | Buffer | None = None, smooth: bool = False, unlit: bool | Sequence[bool] | None = None, texture: Texture | None = None, name: str = 'mesh', bones: Sequence[tuple[str, int] | tuple[str, int, tuple[float, float, float]] | tuple[str, int, tuple[float, float, float], tuple[float, float, float, float]] | tuple[str, int, tuple[float, float, float], tuple[float, float, float, float], tuple[float, float, float]]] | None = None, joints: Sequence[Sequence[int]] | Buffer | None = None, weights: Sequence[Sequence[float]] | Buffer | None = None, materials: Sequence[tuple[str, Texture | None]] | None = None, face_materials: Sequence[int] | None = None) -> Model3D
   meth plane :: plane(width: float = 1.0, depth: float = 1.0, segments: int = 1, color: Color | tuple[int, int, int] | tuple[int, int, int, int] | str | None = None) -> Model3D
   meth sphere :: sphere(radius: float = 0.5, segments: int = 16, rings: int = 12, color: Color | tuple[int, int, int] | tuple[int, int, int, int] | str | None = None) -> Model3D
 [ParticleEmitter]
@@ -1761,7 +1803,7 @@ submodule clipboard
   prop x: float (rw)
   prop y: float (rw)
   prop z_index: int (rw)
-  meth animate :: animate(property: str, target: Any, duration: float, easing=None, delta=False, loop=False, callback=None, conflict_mode='replace') -> Animation
+  meth animate :: animate(property: str, target: Any, duration: float, easing=None, delta=False, loop=False, callback=None, conflict_mode='replace', hold=None) -> Animation
   meth burst :: burst(count: int) -> int
   meth clear :: clear() -> None
   meth focus :: focus() -> None
@@ -1798,6 +1840,7 @@ submodule clipboard
   prop ignore_colors: bool (rw)
   prop mouse_tracking: bool (ro)
   prop name: str (ro)
+  prop offset: Vector (rw)
   prop on_output: Callable | None (rw)
   prop on_select: Callable | None (rw)
   prop palette: list (rw)
@@ -1810,6 +1853,7 @@ submodule clipboard
   prop title: str (ro)
   prop visible: bool (rw)
   prop z_index: int (rw)
+  meth animate :: animate(property: str, target: Any, duration: float, easing=None, delta=False, loop=False, callback=None, conflict_mode='replace', hold=None) -> Animation
   meth apply_ranges :: apply_ranges(source: HeightMap, ranges: list) -> TerminalLayer
   meth apply_threshold :: apply_threshold(source: HeightMap, range: tuple, tile: int) -> TerminalLayer
   meth at :: at(pos) -> int
@@ -1936,7 +1980,7 @@ submodule clipboard
   meth add_layer :: add_layer(layer: MeshLayer) -> MeshLayer or (name: str, z_index: int = 0) -> MeshLayer
   meth add_mesh :: add_mesh(layer_name: str, model: Model3D, pos: tuple[float, float, float], rotation: float = 0.0, scale: float | tuple[float, float, float] = 1.0, color: Color | tuple[int, int, int] | tuple[int, int, int, int] | str | None = None, pitch: float = 0.0, roll: float = 0.0) -> MeshInstance
   meth add_voxel_layer :: add_voxel_layer(voxel_grid: VoxelGrid, z_index: int = 0) -> None
-  meth animate :: animate(property: str, target: Any, duration: float, easing=None, delta=False, loop=False, callback=None, conflict_mode='replace') -> Animation
+  meth animate :: animate(property: str, target: Any, duration: float, easing=None, delta=False, loop=False, callback=None, conflict_mode='replace', hold=None) -> Animation
   meth apply_heightmap :: apply_heightmap(heightmap: HeightMap, y_scale: float = 1.0) -> None
   meth apply_terrain_colors :: apply_terrain_colors(layer_name: str, r_map: HeightMap, g_map: HeightMap, b_map: HeightMap) -> None
   meth apply_threshold :: apply_threshold(heightmap: HeightMap, min_height: float, max_height: float, walkable: bool = True) -> None

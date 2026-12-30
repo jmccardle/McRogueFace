@@ -55,7 +55,7 @@
 #
 # Release:
 #   make release VERSION=x.y.z[-<pre>] [NEXT_VERSION=x.y.z-dev]   (pre: e.g. preview.1, rc.1)
-#     Bump, test, docs, smoke-tested packages, commit, tag, site (not for a pre-release), bump to next -dev
+#     Bump, test, docs, smoke-tested packages, commit, tag, site + playground (not for a pre-release), bump to next -dev
 #     (tools/release.sh, #475). Never pushes or publishes.
 
 .PHONY: all linux windows windows-debug clean clean-windows clean-dist run
@@ -76,10 +76,11 @@ JOBS := $(shell nproc 2>/dev/null || echo 4)
 # Test workers for the *-test targets (tests/run_tests.py -j; >1 runs each worker on its own Xvfb)
 TEST_JOBS ?= 1
 
-# tsan-test's per-test timeout multiplier. x10 was too little: TSan plus software GL runs the
-# rendering tests 12x slower alone (issue_9: 119 s on a 10 s budget), more under -j 8
-# (CI run 112: six timeouts, zero race reports).
-TSAN_TIMEOUT_MULTIPLIER ?= 30
+# When run_tests.py ends a test as a hang (--hang-limit, seconds of the test's own time) on the
+# builds that are slow enough to need more than its default: TSan plus software GL runs the
+# rendering tests 12x slower and more, Valgrind up to 50x.
+TSAN_HANG_LIMIT ?= 3600
+VALGRIND_HANG_LIMIT ?= 7200
 
 # The backend every build target configures (#731): sdl3, passed explicitly so that a build
 # directory configured for another backend is switched. The one other backend, null, is
@@ -286,7 +287,6 @@ debug-test: debug
 	@echo "Running test suite with debug Python..."
 	cd tests && MCRF_BUILD_DIR=../build-debug \
 		MCRF_LIB_DIR=../__lib_debug \
-		MCRF_TIMEOUT_MULTIPLIER=3 \
 		python3 run_tests.py -v -j $(TEST_JOBS) --exclude=packaging $(if $(JUNIT_DIR),--junit $(abspath $(JUNIT_DIR))/debug-test.xml)
 
 # Test hooks (#730): the _mcrf_testhooks module, for tests that drive native-only paths (engine
@@ -392,7 +392,6 @@ asan-test: asan
 	@echo "Running test suite under ASan + UBSan..."
 	cd tests && MCRF_BUILD_DIR=../build-asan \
 		MCRF_LIB_DIR=../__lib_debug \
-		MCRF_TIMEOUT_MULTIPLIER=5 \
 		PYTHONMALLOC=malloc \
 		ASAN_OPTIONS="detect_leaks=1:halt_on_error=1:print_summary=1:malloc_context_size=64" \
 		LSAN_OPTIONS="suppressions=$(CURDIR)/sanitizers/asan.supp" \
@@ -483,17 +482,15 @@ tsan-test: tsan
 	@echo "Running test suite under TSan..."
 	cd tests && MCRF_BUILD_DIR=../build-tsan \
 		MCRF_LIB_DIR=../__lib_tsan \
-		MCRF_TIMEOUT_MULTIPLIER=$(TSAN_TIMEOUT_MULTIPLIER) \
 		TSAN_OPTIONS="halt_on_error=1:second_deadlock_stack=1:suppressions=$(CURDIR)/sanitizers/tsan.supp" \
-		python3 run_tests.py -v -j $(TEST_JOBS) --sanitizer=tsan --exclude=packaging
+		python3 run_tests.py -v -j $(TEST_JOBS) --sanitizer=tsan --hang-limit=$(TSAN_HANG_LIMIT) --exclude=packaging
 
 valgrind-test: debug
 	@echo "Running test suite under Valgrind memcheck..."
 	cd tests && MCRF_BUILD_DIR=../build-debug \
 		MCRF_LIB_DIR=../__lib_debug \
-		MCRF_TIMEOUT_MULTIPLIER=50 \
 		PYTHONMALLOC=malloc \
-		python3 run_tests.py -v -j $(TEST_JOBS) --valgrind --exclude=packaging
+		python3 run_tests.py -v -j $(TEST_JOBS) --valgrind --hang-limit=$(VALGRIND_HANG_LIMIT) --exclude=packaging
 
 massif-test: debug
 	@echo "Running heap profiling under Valgrind Massif..."

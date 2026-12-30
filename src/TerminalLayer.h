@@ -64,7 +64,7 @@ public:
                               int cell_width, int cell_height) override;
     void render(mcrf::render::RenderContext& ctx,
                float left_spritepixels, float top_spritepixels,
-               int left_edge, int top_edge, int x_limit, int y_limit,
+               const ViewCells& view,
                float zoom, int cell_width, int cell_height) override;
     void prepareRead() override;
 

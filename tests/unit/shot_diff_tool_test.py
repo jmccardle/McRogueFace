@@ -40,7 +40,7 @@ def write_png(path, w, h, pixel):
 
 def run(base, tip, diff_dir):
     return subprocess.run(["python3", TOOL, base, tip, "--diff-dir", diff_dir],
-                          capture_output=True, text=True, timeout=60)
+                          capture_output=True, text=True)
 
 
 grey = lambda x, y: (40, 40, 40, 255)
@@ -79,7 +79,7 @@ with tempfile.TemporaryDirectory() as tmp:
     check("0 identical, 4 different" in out, f"summary counts every difference: {out!r}")
 
     proc = subprocess.run(["python3", TOOL, base, os.path.join(tmp, "missing")],
-                          capture_output=True, text=True, timeout=60)
+                          capture_output=True, text=True)
     check(proc.returncode == 2 and "not a directory" in proc.stderr,
           f"a missing directory is a usage error: rc={proc.returncode} {proc.stderr!r}")
 

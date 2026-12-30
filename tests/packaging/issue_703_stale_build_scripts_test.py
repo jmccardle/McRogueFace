@@ -46,7 +46,7 @@ DEST.mkdir(exist_ok=True)
 (DEST / "stale703_pkg" / "__init__.py").write_text("")
 
 res = subprocess.run([cmake, "--build", str(BUILD), "--target", "mcrf_scripts"],
-                     capture_output=True, text=True, timeout=600)
+                     capture_output=True, text=True)
 if res.returncode != 0:
     fail("cmake --build --target mcrf_scripts failed:\n%s%s" % (res.stdout[-2000:], res.stderr[-2000:]))
 

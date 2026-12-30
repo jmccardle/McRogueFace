@@ -196,7 +196,7 @@ with x.Display() as d:
     # --capabilities has no game window, only the GL context's hidden carrier: its visual is the
     # one checked (32-bit here), so transparency is refused for the compositor, not the visual.
     r = subprocess.run([sys.executable, "--capabilities"], env=dict(d.env), capture_output=True,
-                       text=True, timeout=60)
+                       text=True)
     line = [l for l in r.stdout.splitlines() if l.strip().startswith("window_transparent")]
     check(r.returncode == 0 and line and "no compositing manager" in line[0],
           "--capabilities (only the GL carrier): transparency refused for the compositor (%r)" % (line,))

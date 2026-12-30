@@ -18,6 +18,10 @@ namespace mcrf {
 // Callable from any thread.
 void warnOnce(std::string_view capability, std::string_view what);
 
+// "[McRogueFace] Warning: <message>", once per key: for a problem found where nothing can
+// raise (a draw), not a missing capability (#742). Shares warnedAbout() with warnOnce().
+void warnOnceAbout(std::string_view key, std::string_view message);
+
 // Has warnOnce() warned about `capability` in this process?
 bool warnedAbout(std::string_view capability);
 

@@ -55,7 +55,7 @@ with tempfile.TemporaryDirectory() as tmp:
     out = Path(tmp) / "out"
     r = subprocess.run([str(ENGINE), "-m", "mcrf_project", "package-engine",
                         "--version", "0.0.0-test", "--out", str(out)],
-                       capture_output=True, text=True, timeout=170)
+                       capture_output=True, text=True)
     if r.returncode != 0:
         print("FAIL: package-engine failed:\n" + r.stdout + r.stderr)
         sys.exit(1)

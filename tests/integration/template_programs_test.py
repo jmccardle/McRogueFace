@@ -25,14 +25,13 @@ TEMPLATES = ROOT / "docs" / "templates"
 HARNESS = Path(__file__).resolve().parent / "_template_harness.py"
 PRELUDE = Path(__file__).resolve().parent / "_template_prelude.py"
 BINARY = Path(os.environ.get("MCRF_BUILD_DIR", ROOT / "build")) / "mcrogueface"
-TIMEOUT = 60
 
 
 def run(game_py):
     r = subprocess.run(
         [str(BINARY), "--headless", "--exec", str(PRELUDE), "--exec", str(game_py),
          "--exec", str(HARNESS)],
-        capture_output=True, text=True, timeout=TIMEOUT,
+        capture_output=True, text=True,
         cwd=str(BINARY.parent),  # templates load assets/... relative to the game dir
         env={**os.environ, "MCRF_TEMPLATE_DIR": str(game_py.parent)})
     out = r.stdout + r.stderr

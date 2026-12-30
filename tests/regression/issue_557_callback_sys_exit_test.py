@@ -8,7 +8,7 @@ top with the code a top-level sys.exit() would give, through the same atexit/#46
 
 The observable for "unwound": an atexit handler registered by the script sees no live Python
 frame above it (pre-fix, the script's <module> frame that called step() was still live).
-Each scenario runs in a child engine; the timeout is only a hang detector.
+Each scenario runs in a child engine; a hang is the test runner's to catch.
 """
 import os
 import shutil
@@ -16,7 +16,6 @@ import subprocess
 import sys
 import tempfile
 
-DETECTOR_TIMEOUT = 300
 failures = []
 
 
@@ -252,11 +251,7 @@ def run(label, name, code, mode, expect_rc, expect_stderr=None, atexit_runs=True
             cmd = [sys.executable, "--headless", "--exec", path]
         else:
             cmd = [sys.executable, "--exec", path]
-        try:
-            r = subprocess.run(cmd, capture_output=True, text=True, timeout=DETECTOR_TIMEOUT)
-        except subprocess.TimeoutExpired:
-            check(False, "%s: hung" % label)
-            return None
+        r = subprocess.run(cmd, capture_output=True, text=True)
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
     out = r.stdout
@@ -293,12 +288,7 @@ def run_special(label, name, code, args, expect_rc, must_have, must_lack=(), std
         path = os.path.join(tmp, "child.py")
         with open(path, "w") as fh:
             fh.write("CODE = %r\n" % (code,) + SCRIPTS[name])
-        try:
-            r = subprocess.run([sys.executable] + args(path), capture_output=True, text=True,
-                               timeout=DETECTOR_TIMEOUT, stdin=subprocess.DEVNULL)
-        except subprocess.TimeoutExpired:
-            check(False, "%s: hung" % label)
-            return
+        r = subprocess.run([sys.executable] + args(path), capture_output=True, text=True, stdin=subprocess.DEVNULL)
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
     check(r.returncode == expect_rc, "%s: exit code %d (got %d)" % (label, expect_rc, r.returncode),
@@ -341,8 +331,8 @@ mcrfpy.Timer("hold", hold, 1)
 
 def run_keys():
     """Types into the child's window on an Xvfb this test starts itself (never the user's
-    display), addressed by window id. SKIPs, rather than waiting out a long timeout, when the
-    tools are missing, no window is found, or no key reaches the child."""
+    display), addressed by window id. SKIPs when the
+    tools are missing."""
     import shutil as _sh
     import threading
     import time
@@ -376,32 +366,22 @@ def run_keys():
                     ready.set()
         t = threading.Thread(target=pump, daemon=True)
         t.start()
-        if not ready.wait(60):
-            print("SKIP: dispatch stops after an on_key exit (the child never got a window)")
-            return
+        ready.wait()
         win = ""
-        deadline = time.monotonic() + 10
-        while not win and time.monotonic() < deadline:
+        while not win:
             # the engine sets no _NET_WM_PID, so find the window by its title; this X server is
             # private to this test and holds no other window
             r = subprocess.run(["xdotool", "search", "--onlyvisible", "--name", "McRogueFace Engine"], env=env,
-                               capture_output=True, text=True, timeout=30)
+                               capture_output=True, text=True)
             ids = r.stdout.split()
             win = ids[-1] if ids else ""
             if not win:
                 time.sleep(0.1)
-        if not win:
-            print("SKIP: dispatch stops after an on_key exit (no window found for the child)")
-            return
         subprocess.run(["xdotool", "key", "--delay", "0", "--window", win,
-                        "a", "b", "c", "d", "e", "f"], env=env, check=True, timeout=30)
+                        "a", "b", "c", "d", "e", "f"], env=env, check=True)
         open(flag, "w").close()
-        try:
-            rc = proc.wait(30)
-        except subprocess.TimeoutExpired:
-            print("SKIP: dispatch stops after an on_key exit (no key reached the child)")
-            return
-        t.join(10)
+        rc = proc.wait()
+        t.join()
     finally:
         for p_ in (proc, xvfb):
             if p_ is not None and p_.poll() is None:

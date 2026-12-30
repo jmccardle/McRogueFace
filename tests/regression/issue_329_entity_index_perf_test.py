@@ -7,21 +7,30 @@ begin() on every indexed access, making grid.entities[i] O(n) and a full
 "for i in range(len(e)): e[i]" loop O(n^2). After switching the backing
 container to std::vector, indexed access is O(1).
 
-This test builds a large entity collection and times a full indexed pass.
-With the O(n^2) implementation this pass grows quadratically; with the O(n)
-implementation it stays linear. We use a generous wall-clock bound so CI
-noise cannot flake it -- the point is to catch a catastrophic regression to
-quadratic behavior, not to microbenchmark.
+This test builds a large entity collection and compares the cost of the last index with
+that of the first. Both are measured by the same clock, this thread's own CPU time, in
+alternating rounds, and the cheapest round of each counts: time the machine gives to other
+processes is in neither (#833). A list walks N nodes to the last element, which costs far
+more than the access itself; a vector's two costs are equal.
 """
 
 import mcrfpy
 import sys
 import time
 
-N = 5000
-# Generous bound: an O(1)-per-index vector pass finishes in tens of ms.
-# The old O(n^2) list pass over 5000 entities does ~12.5M node advances.
-WALL_CLOCK_BUDGET = 2.0  # seconds
+N = 20000
+ACCESSES = 200
+ROUNDS = 25
+# The list made the last index ~1000 times the first's cost at this N. Equal costs within any
+# measurement noise are nowhere near this.
+MAX_RATIO = 10
+
+
+def cpu_cost(entities, index):
+    start = time.thread_time_ns()
+    for _ in range(ACCESSES):
+        entities[index]
+    return time.thread_time_ns() - start
 
 
 def main():
@@ -35,43 +44,19 @@ def main():
 
     assert len(entities) == N, "expected %d entities, got %d" % (N, len(entities))
 
-    # Full indexed pass -- this is the O(n^2) hot path in the old code.
-    start = time.perf_counter()
-    total = 0
-    for i in range(N):
-        e = entities[i]
-        if e is not None:
-            total += 1
-    elapsed = time.perf_counter() - start
-
-    print("indexed %d entities in %.4f s (budget %.1f s)" %
-          (N, elapsed, WALL_CLOCK_BUDGET))
+    total = sum(1 for i in range(N) if entities[i] is not None)
     assert total == N, "expected to visit %d entities, visited %d" % (N, total)
 
-    if elapsed >= WALL_CLOCK_BUDGET:
-        print("FAIL: indexed pass took %.4f s (>= %.1f s) -- likely O(n^2)"
-              % (elapsed, WALL_CLOCK_BUDGET))
-        return False
-
-    # Sanity: accessing the last element should not be dramatically slower
-    # than accessing the first (O(1) random access).
-    t0 = time.perf_counter()
-    for _ in range(2000):
-        _ = entities[0]
-    first_time = time.perf_counter() - t0
-
-    t0 = time.perf_counter()
-    for _ in range(2000):
-        _ = entities[N - 1]
-    last_time = time.perf_counter() - t0
-
-    print("2000x first-index: %.4f s, 2000x last-index: %.4f s"
-          % (first_time, last_time))
-    # With a list, last_time would be ~N times first_time. Allow a very
-    # generous constant-factor slack (20x) to stay noise-proof.
-    if last_time > (first_time + 0.01) * 20:
-        print("FAIL: last-index access %.4f s vastly exceeds first-index "
-              "%.4f s -- indexed access is not O(1)" % (last_time, first_time))
+    first, last = [], []
+    for _ in range(ROUNDS):
+        first.append(cpu_cost(entities, 0))
+        last.append(cpu_cost(entities, N - 1))
+    ratio = min(last) / max(min(first), 1)
+    print("%d accesses: first index %.1f us, last index %.1f us (ratio %.2f)"
+          % (ACCESSES, min(first) / 1000, min(last) / 1000, ratio))
+    if ratio > MAX_RATIO:
+        print("FAIL: the last of %d entities costs %.0f times the first -- indexed access is not O(1)"
+              % (N, ratio))
         return False
 
     print("PASS")

@@ -66,7 +66,7 @@ def owner():
 
 th = threading.Thread(target=owner, name="clock-owner", daemon=True)
 th.start()
-check(owner_started.wait(5.0), "the background thread claimed the clock and ran a frame")
+owner_started.wait()             # the background thread claimed the clock and ran a frame
 
 check(outcome(lambda: mcrfpy.step(0.016)) == "clock",
       "main-thread step() is refused while a background thread drives the clock")
@@ -78,13 +78,12 @@ with mcrfpy.lock():
     time.sleep(0.1)              # the owner is free to try; it must park at the window
     f1 = metrics()[1]
 check(f0 == f1, "no frame completes while the (non-owner) main thread holds lock() (%d -> %d)" % (f0, f1))
-time.sleep(0.05)
-check(metrics()[1] > f1, "the owner resumes once the main thread releases")
+while metrics()[1] <= f1:        # the owner resumes once the main thread releases
+    time.sleep(0.001)
 
 # --- 2. Ownership passes on when the owner exits ---
 owner_stop.set()
-th.join(5.0)
-check(not th.is_alive(), "the owner thread exited")
+th.join()
 check(outcome(lambda: mcrfpy.step(0.016)) == "returned",
       "after the owner exits, the main thread can claim the clock")
 
@@ -101,10 +100,8 @@ def guest():
 
 g = threading.Thread(target=guest, daemon=True)
 g.start()
-end = time.monotonic() + 5.0
-while g.is_alive() and time.monotonic() < end:
+while g.is_alive():
     mcrfpy.step(0.016)           # the owner drives; the guest's lock() needs its window
-g.join(1.0)
 check(res.get("step") == "clock" and res.get("advance") == "clock",
       "a non-owner background thread is refused (%r)" % res)
 check(res.get("locked") is True, "the non-owner's lock() is served by the owner's frames")
@@ -117,21 +114,18 @@ with mcrfpy.lock():
 child = os.path.join(tempfile.mkdtemp(prefix="mcrf411_"), "child.py")
 with open(child, "w") as fh:
     fh.write(
-        "import mcrfpy, threading, time\n"
+        "import mcrfpy, threading\n"
         "mcrfpy.Scene('c').activate()\n"
         "claimed = threading.Event()\n"
         "def drive():\n"
-        "    mcrfpy.step(0.016); claimed.set(); time.sleep(5)\n"
+        "    mcrfpy.step(0.016); claimed.set(); threading.Event().wait()\n"
         "threading.Thread(target=drive, daemon=True).start()\n"
-        "claimed.wait(5)\n"
+        "claimed.wait()\n"
     )
-try:
-    proc = subprocess.run([sys.executable, "--headless", "--run-forever", "--exec", child],
-                          capture_output=True, text=True, timeout=20)
-    check(proc.returncode != 0 and "already driving the simulation clock" in proc.stderr,
-          "--run-forever refuses to start a second frame driver (rc=%r)" % proc.returncode)
-except subprocess.TimeoutExpired:
-    check(False, "--run-forever with a background clock owner ran instead of refusing")
+proc = subprocess.run([sys.executable, "--headless", "--run-forever", "--exec", child],
+                      capture_output=True, text=True)
+check(proc.returncode != 0 and "already driving the simulation clock" in proc.stderr,
+      "--run-forever refuses to start a second frame driver (rc=%r)" % proc.returncode)
 
 # --- 5. step()/advance() argument validation ---
 for bad, exc in ((-1.0, ValueError), (float("nan"), ValueError), (float("inf"), ValueError),

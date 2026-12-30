@@ -26,8 +26,8 @@ WHY THIS RUNS IN A CHILD PROCESS
 A wedged GIL cannot be detected from inside the process it has wedged. An in-process
 deadline is Python code, and no Python code runs once the GIL is held by a thread that
 will never release it -- the deadline would simply never be evaluated. So the load runs
-in a separate process of this same binary and the PARENT enforces the timeout. That is
-the only construction in which this regression reports a failure rather than hanging.
+in a separate process of this same binary, one that does nothing else, and the test runner
+(tests/hang_watch.py) ends it and names the wedged child when nothing in it runs any more.
 
 WHAT THIS GATES
 ===============
@@ -54,7 +54,6 @@ THIS_DIR = os.path.dirname(os.path.abspath(__file__))
 CHILD = os.path.join(THIS_DIR, "_frame_lock_contention_child.py")
 
 ITERATIONS = 200
-CHILD_TIMEOUT = 30.0   # generous: the child's own wall deadline is 20 s
 
 failures = []
 
@@ -73,13 +72,10 @@ def run_child(nthreads):
     env["MCRF_LOCK_THREADS"] = str(nthreads)
     env["MCRF_LOCK_ITERATIONS"] = str(ITERATIONS)
     # sys.executable is the mcrogueface binary itself when running under --exec.
-    try:
-        proc = subprocess.run(
-            [sys.executable, "--headless", "--exec", CHILD],
-            capture_output=True, text=True, timeout=CHILD_TIMEOUT, env=env,
-        )
-    except subprocess.TimeoutExpired:
-        return {"timeout": True}
+    proc = subprocess.run(
+        [sys.executable, "--headless", "--exec", CHILD],
+        capture_output=True, text=True, env=env,
+    )
     if proc.returncode != 0:
         return {"rc": proc.returncode, "stderr": proc.stderr[-800:]}
     for line in proc.stdout.splitlines():
@@ -95,12 +91,6 @@ for n in (1, 2, 8):
     print(f"{label}")
     res = run_child(n)
 
-    if res.get("timeout"):
-        check_true(f"  child with {n} thread(s) completed within {CHILD_TIMEOUT}s -- "
-                   f"it did NOT: the interpreter is wedged, which is #412 "
-                   f"(FrameLock::acquire holding mtx across Py_END_ALLOW_THREADS)",
-                   False)
-        continue
     if "rc" in res:
         check_true(f"  child with {n} thread(s) exited 0 (got {res['rc']}): "
                    f"{res.get('stderr', '')!r}", False)

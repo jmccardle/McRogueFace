@@ -20,6 +20,7 @@ what the text says.
 | show program output, a chat log | section 4 |
 | an editor, Python syntax colours | section 5 |
 | a window that can be moved, minimized and closed | section 6 |
+| a panel that stays inside the window, lays out its content on resize | section 6 |
 | a list longer than the screen | section 7 |
 | a tree: files, an inventory, a scene graph | section 8 |
 | turn a click position into a widget's own coordinates | section 9 |
@@ -285,6 +286,54 @@ title bar also lets you type into `editor` straight away; dragging the title bar
 window; a right click there folds it to its title bar and another unfolds it. The close button
 of `inventory` prints and hides it. Dragging the grip in the corner of `notes` resizes it.
 
+### Keeping a panel inside, and laying out its content
+
+**`on_resize(size)`** is called after every change of a panel's size: a drag of the grip, an
+assignment of `size`, `w`, `h` or `expanded_size`, or a re-fit (below). `size` is a `Vector`, the
+panel's whole size, title bar included (the expanded size, also while minimized). It is called
+once per change: never for the size the panel was made with, for an assignment of the size it
+already has, or for minimizing and restoring (`on_minimize` reports those). Like the input
+callbacks it can be a property or a method of a `Panel` subclass, which is the natural place to
+lay out what is in `content`.
+
+**`keep_inside=True`** keeps a panel inside its container: the box `align` uses, so its
+parent's own box or, for a panel directly in a scene, the game resolution. When that is
+resized (`frame.size = ...`, `mcrfpy.window.game_resolution = ...`), a panel that ended up
+partly outside is moved back in, then shrunk if it is larger, never below its minimum size (the
+title bar and one row); when even that does not fit, its top-left corner stays visible at the
+container's top-left. A re-fit never grows a panel back. Turning `keep_inside` on re-fits at
+once, and the panel's own drags, by the title bar and by the grip, stop at the container's
+edges. The default is `False`: a game panel stays where you put it. A parent that is rotated
+(#812) turns the panel with it; the re-fit happens in the parent's own, unrotated box.
+
+The developer tools' panels always re-fit inside the window when it is resized, and when they
+are opened again after the window shrank.
+
+<!-- recipe: panel_refit -->
+```python
+scene = mcrfpy.Scene("sidebar")
+mcrfpy.current_scene = scene
+
+class Sidebar(mcrfpy.Panel):
+    def __init__(self, **kwargs):
+        super().__init__(**kwargs)
+        self.body = mcrfpy.Frame(pos=(4, 4), size=(1, 1), fill_color=(40, 40, 60),
+                                 parent=self.content)
+        self.on_resize(self.size)     # lay out the starting size too: it is not a change
+
+    def on_resize(self, size):
+        # the content is the body below the title bar
+        self.body.size = (size.x - 8, size.y - self.title_height - 8)
+
+side = Sidebar(pos=(600, 100), size=(300, 400), title="Log", resizable=True,
+               keep_inside=True)
+scene.children.append(side)
+```
+
+Dragging the grip of `side` grows `body` with it, but not past the right edge of the game
+resolution. Making the game resolution smaller moves the panel back inside it, and shrinks it
+(and `body`) when it no longer fits.
+
 ---
 
 ## 7. ScrollView
@@ -421,7 +470,7 @@ drawable convert between them with the exact transform the click test uses: ever
 position, rotation and origin, a ScrollView's scroll, a Grid's camera and the scene's `pos`.
 
 - `drawable.to_local(pos)`: a game point in the drawable's own space, where `(0, 0)` is its
-  `pos` while unrotated;
+  top-left (and `origin` is at `pos`), turned with it and with every turned ancestor (#812);
 - `drawable.to_global(pos)`: the inverse;
 - `drawable.global_position` and `global_bounds` go through the same transform (in 0.6 they
   added up the parents' positions and ignored scrolling and `scene.pos`).
@@ -467,5 +516,6 @@ The widgets follow the input rules of [input.md](input.md):
   value is not read. Three are read, as described above: `on_submit` (truthy accepts),
   `on_activate` (truthy handles) and `on_close` (truthy keeps the panel).
 
-On the web build the widgets work as on the desktop, except that the clipboard is local to the
-page (see [web-parity-matrix.md](web-parity-matrix.md)).
+On the web build the widgets work as on the desktop, the clipboard included: copy and cut reach
+the browser's clipboard, and Ctrl+V pastes text copied in another tab or app (see the Clipboard
+row of [web-parity-matrix.md](web-parity-matrix.md)).

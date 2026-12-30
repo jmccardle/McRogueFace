@@ -15,14 +15,13 @@ Both halves are asserted against observable engine state rather than being assum
 
 What makes this test non-vacuous, in order of importance:
 
-  * Phase 1 measures frames completed by the main thread DURING a window in which the
-    worker is provably parked inside a `selectors.select()` syscall. If that syscall did
-    not release the GIL, the main thread would complete ~zero frames in that window, so
-    the `>= MIN_FRAMES_DURING_BLOCK` assertion is a real discriminator, not a tautology.
+  * In phase 1 the worker parks in a `selectors.select()` with no timeout, and what ends it
+    is a connection the main thread makes only after FRAMES_DURING_BLOCK frames. If that
+    syscall did not release the GIL, those frames would never happen and the test would hang
+    (tests/hang_watch.py reports it). Nothing depends on how fast either side is.
 
   * Phase 2 asserts the simulation clock advanced by EXACTLY one step per step() call
-    (`n * STEP_MS`), even though several hundred milliseconds of wall time passed while
-    the worker did real I/O. Frame time must never feed back into world advancement; a
+    (`n * STEP_MS`), whatever wall time passed while the worker did real I/O. Frame time must never feed back into world advancement; a
     world clock driven by elapsed wall time would fail this by a wide margin.
 
   * The worker mutates the scene ONLY inside `with mcrfpy.lock():`, and the main thread
@@ -43,7 +42,6 @@ import socket
 import ssl
 import sys
 import threading
-import time
 
 import mcrfpy
 
@@ -53,20 +51,10 @@ import mcrfpy
 STEP_SECONDS = 0.016
 STEP_MS = 16
 
-# How long the worker parks inside selectors.select() with nothing to read.
-BLOCK_SECONDS = 0.25
-
-# Frames the main thread must complete while the worker is parked in that syscall.
-# The engine reaches ~10^6 headless frames/second, so this threshold is ~4 orders of
-# magnitude below the expected value; it is set low only to stay meaningful on a loaded
-# CI box. The failure mode it catches -- a worker holding the GIL across its blocking
-# call -- produces a number near zero, not near this bound.
-MIN_FRAMES_DURING_BLOCK = 100
-
-# Wall-clock ceilings. Exceeding one means the worker wedged; the test fails rather
-# than hanging until the runner's timeout.
-PHASE1_DEADLINE = 3.0
-PHASE2_DEADLINE = 5.0
+# Frames the main thread must complete while the worker is parked in selectors.select() with
+# nothing to read. Only then does the main thread connect, which is what ends the select():
+# a worker holding the GIL across its blocking call would never let these frames happen.
+FRAMES_DURING_BLOCK = 100
 
 SENTINEL_X = 1234.0
 
@@ -112,27 +100,23 @@ def worker():
         sel.register(listener, selectors.EVENT_READ)
 
         # --- phase 1: park in a syscall with nothing to read ----------------------
-        # Nobody has connected yet, so this blocks for the full timeout. The main
-        # thread counts frames across exactly this window.
+        # Nobody has connected yet, and there is no timeout: this blocks until the main
+        # thread, having run its frames, connects.
         blocking_started.set()
-        t0 = time.monotonic()
-        idle_events = sel.select(timeout=BLOCK_SECONDS)
-        worker_notes["blocked_seconds"] = time.monotonic() - t0
+        first_events = sel.select()
         blocking_ended.set()
 
-        check(idle_events == [],
-              "selectors.select() reported readiness on an idle listener")
-        check(worker_notes["blocked_seconds"] >= BLOCK_SECONDS * 0.8,
-              "selectors.select() returned early -- it did not actually block "
-              f"(blocked {worker_notes['blocked_seconds']:.3f}s, "
-              f"expected ~{BLOCK_SECONDS}s)")
+        check([key.fileobj for key, _mask in first_events] == [listener],
+              f"selectors.select() did not report the main thread's connection: {first_events!r}")
+        knock, _peer = listener.accept()
+        knock.close()
 
-        proceed.wait(PHASE2_DEADLINE)
+        proceed.wait()
 
         # --- phase 2: a real connection and a real byte exchange ------------------
         # connect() to our own listener completes out of the accept backlog, so a
         # single thread can drive both ends without a second thread.
-        client = socket.create_connection(listener.getsockname(), timeout=2.0)
+        client = socket.create_connection(listener.getsockname())
         conn, _peer = listener.accept()
 
         # Watch the accepted connection, so select() is genuinely reporting readable
@@ -141,16 +125,14 @@ def worker():
         sel.register(conn, selectors.EVENT_READ)
 
         client.sendall(b"ping")
-        ready = sel.select(timeout=2.0)
+        ready = sel.select()
         check([key.fileobj for key, _mask in ready] == [conn],
               f"selectors.select() did not report the connection readable: {ready!r}")
 
-        conn.settimeout(2.0)
         payload = conn.recv(4)
         check(payload == b"ping",
               f"loopback socket exchange returned {payload!r}, expected b'ping'")
         conn.sendall(b"pong")
-        client.settimeout(2.0)
         check(client.recv(4) == b"pong", "reverse loopback exchange failed")
 
         # TLS machinery must load off the main thread too (_ssl + its default store).
@@ -189,7 +171,7 @@ def worker():
         worker_error.append(exc)
     finally:
         # Always signal, so a worker failure surfaces as an assertion rather than
-        # as the main thread spinning until its deadline.
+        # as the main thread spinning forever.
         blocking_started.set()
         blocking_ended.set()
         done.set()
@@ -199,21 +181,18 @@ thread = threading.Thread(target=worker, name="bus-thread", daemon=True)
 thread.start()
 
 # --- phase 1 measurement ----------------------------------------------------------
-check(blocking_started.wait(PHASE1_DEADLINE), "worker never reached its blocking call")
+blocking_started.wait()
 
 frames_before_block = mcrfpy.get_metrics()["current_frame"]
 frames_during_block = 0
-deadline = time.monotonic() + PHASE1_DEADLINE
-while not blocking_ended.is_set() and time.monotonic() < deadline:
+while frames_during_block < FRAMES_DURING_BLOCK and not blocking_ended.is_set():
     mcrfpy.step(STEP_SECONDS)
     frames_during_block += 1
-
-check(blocking_ended.is_set(),
-      "worker never returned from selectors.select() within the deadline")
-check(frames_during_block >= MIN_FRAMES_DURING_BLOCK,
-      f"main thread completed only {frames_during_block} frames while the worker was "
-      f"blocked in a syscall (expected >= {MIN_FRAMES_DURING_BLOCK}); the background "
-      "thread appears to have held the GIL across its blocking call")
+check(not blocking_ended.is_set(),
+      f"the worker's select() returned after {frames_during_block} frames, before anybody connected")
+if "address" in worker_notes and not done.is_set():
+    socket.create_connection(worker_notes["address"]).close()
+blocking_ended.wait()
 
 metrics_after_block = mcrfpy.get_metrics()
 check(metrics_after_block["current_frame"] - frames_before_block == frames_during_block,
@@ -222,19 +201,14 @@ check(metrics_after_block["current_frame"] - frames_before_block == frames_durin
 # --- phase 2 measurement ----------------------------------------------------------
 sim_before = metrics_after_block["simulation_time_ms"]
 frames_before = metrics_after_block["current_frame"]
-wall_before = time.monotonic()
 
 proceed.set()
 
 steps_taken = 0
-deadline = time.monotonic() + PHASE2_DEADLINE
-while not done.is_set() and time.monotonic() < deadline:
+while not done.is_set():
     mcrfpy.step(STEP_SECONDS)
     steps_taken += 1
 
-check(done.is_set(), "worker did not finish within the deadline")
-
-wall_elapsed = time.monotonic() - wall_before
 metrics_end = mcrfpy.get_metrics()
 sim_delta = metrics_end["simulation_time_ms"] - sim_before
 frame_delta = metrics_end["current_frame"] - frames_before
@@ -243,8 +217,7 @@ if worker_error:
     failures.append(f"background thread raised {worker_error[0]!r}")
 
 # The world clock is driven by the caller, never by how long the frame took in the
-# real world. Several hundred milliseconds of wall time elapsed above; the simulated
-# clock must still show exactly one STEP_MS per step() call.
+# real world: the simulated clock must show exactly one STEP_MS per step() call.
 check(sim_delta == steps_taken * STEP_MS,
       f"simulation clock advanced {sim_delta}ms over {steps_taken} steps; expected "
       f"exactly {steps_taken * STEP_MS}ms -- wall time is leaking into world time")
@@ -257,16 +230,13 @@ check(target.x == SENTINEL_X,
       f"background thread's locked mutation did not land (target.x == {target.x}, "
       f"expected {SENTINEL_X})")
 
-thread.join(timeout=2.0)
-check(not thread.is_alive(), "background thread did not exit")
+thread.join()
 
 # --- report -----------------------------------------------------------------------
 print(f"worker socket           : {worker_notes.get('address')}")
-print(f"worker blocked in select: {worker_notes.get('blocked_seconds', float('nan')):.3f}s")
 print(f"frames during that block: {frames_during_block}")
 print(f"asyncio off main thread : {worker_notes.get('asyncio')}")
 print(f"ssl                     : {worker_notes.get('openssl')}")
-print(f"phase 2 wall elapsed    : {wall_elapsed:.3f}s")
 print(f"phase 2 steps / sim ms  : {steps_taken} steps -> {sim_delta} ms simulated")
 print(f"locked mutation         : target.x == {target.x}")
 

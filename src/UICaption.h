@@ -1,6 +1,7 @@
 #pragma once
 #include "Common.h"
 #include "Python.h"
+#include "McRFPy_Doc.h"
 #include "UIDrawable.h"
 #include "PyDrawable.h"
 #include "PyTextBaseline.h"
@@ -46,6 +47,16 @@ public:
     // baseline shift included. Empty when the text cannot be placed (it is not drawn).
     mcrf::FloatRect localBounds() const override;
     mcrf::FloatRect layoutBounds() const override;
+    // #820: the font's line box, in caption-local space: from pos.x the text's advance width
+    // (TextLayout::advance), and from the first line's top (ascent above its baseline) to the
+    // last line's bottom (descent below its baseline), with the font's metrics at font_size (the
+    // ones #478 exposes as ascent / descent) and the layout's line advance between lines. It
+    // depends on the glyphs' advances and the font, never on their ink, so captions of one font
+    // and size aligned to one edge share a baseline. False when the font has no metrics at this
+    // size (the text is not drawn then).
+    bool lineBox(mcrf::FloatRect& out) const;
+    // What alignment places (#820): lineBox() at pos. Not `bounds`, which is the ink (#692).
+    mcrf::FloatRect alignmentBounds() const override;
     void move(float dx, float dy) override;
     void resize(float w, float h) override;
     
@@ -144,7 +155,7 @@ namespace mcrfpydef {
                             "    outline_color (Color): Text outline color. Default: (0, 0, 0, 255)\n"
                             "    outline (float): Text outline thickness. Default: 0\n"
                             "    font_size (float): Font size in points. Default: 16\n"
-                            "    click (callable): Click event handler. Default: None\n"
+                            "    on_click (callable): Click handler, on_click(pos, button, action). Default: None\n"
                             "    visible (bool): Visibility state. Default: True\n"
                             "    opacity (float): Opacity (0.0-1.0). Default: 1.0\n"
                             "    z_index (int): Rendering order. Default: 0\n"
@@ -155,6 +166,7 @@ namespace mcrfpydef {
                             "    margin (float): Margin from parent edge when aligned. Default: 0\n"
                             "    horiz_margin (float): Horizontal margin override. Default: 0 (use margin)\n"
                             "    vert_margin (float): Vertical margin override. Default: 0 (use margin)\n"
+                            MCRF_KWARG_PARENT
                             "    baseline (TextBaseline): Which line of the text sits at pos.y.\n"
                             "        Default: mcrfpy.default_text_baseline at construction (TOP unless\n"
                             "        changed); changing that default later does not move this caption.\n\n"
@@ -166,7 +178,7 @@ namespace mcrfpydef {
                             "    font_size (float): Font size in points\n"
                             "    fill_color, outline_color (Color): Text appearance\n"
                             "    outline (float): Outline thickness\n"
-                            "    click (callable): Click event handler\n"
+                            "    on_click (callable): Click handler\n"
                             "    visible (bool): Visibility state\n"
                             "    opacity (float): Opacity value\n"
                             "    z_index (int): Rendering order\n"

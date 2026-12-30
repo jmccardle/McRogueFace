@@ -111,10 +111,12 @@ void UIGridView::applySize(float w, float h)
     // #364: aligned children re-anchor against the widget's new bounds. This ran in
     // PyGridData::resize before children moved to the view; it belongs here now.
     if (children) {
-        for (auto& child : *children) {
+        const auto kids = *children;   // #749: a re-fit's on_resize may change the list
+        for (auto& child : kids) {
             if (child->getAlignment() != AlignmentType::NONE) {
                 child->applyAlignment();
             }
+            child->containerResized();   // #749: a Panel with keep_inside re-fits
         }
     }
 }
@@ -517,13 +519,18 @@ void UIGridView::render(mcrf::Vector2f offset, mcrf::render::RenderContext& ctx)
     {   // #755: layers, entities, children and the overlay draw into the raster, cleared with the fill
         auto pass = ctx.beginPass(*activeTexture, clear_fill,
                                   mcrf::render::View::pixels(activeTexture->size()));
+        // #701: the view in grid cells, unclamped, for each layer to move by its own offset
+        // (GridLayer::visibleChunks): the same edges and 2-cell margin as x_limit / y_limit.
+        const GridLayer::ViewCells layer_view{
+            left_edge, top_edge,
+            static_cast<double>(left_edge) + width_sq + 2, static_cast<double>(top_edge) + height_sq + 2};
         // Render layers below entities (z_index <= 0)
         grid_data->sortLayers();
         int layers_drawn = 0;
         for (auto& layer : grid_data->layers) {
             if (layer->z_index > 0) break;  // #257: z_index=0 is ground level (below entities)
-            layer->render(ctx, left_spritepixels, top_spritepixels,
-                         satInt(left_edge), satInt(top_edge), x_limit, y_limit, zoom, cell_width, cell_height);
+            layer->render(ctx, left_spritepixels, top_spritepixels, layer_view,
+                         zoom, cell_width, cell_height);
             ++layers_drawn;
         }
 
@@ -557,8 +564,8 @@ void UIGridView::render(mcrf::Vector2f offset, mcrf::render::RenderContext& ctx)
         // Render layers above entities (z_index > 0)
         for (auto& layer : grid_data->layers) {
             if (layer->z_index <= 0) continue;  // #257: skip ground-level and below
-            layer->render(ctx, left_spritepixels, top_spritepixels,
-                         satInt(left_edge), satInt(top_edge), x_limit, y_limit, zoom, cell_width, cell_height);
+            layer->render(ctx, left_spritepixels, top_spritepixels, layer_view,
+                         zoom, cell_width, cell_height);
             ++layers_drawn;
         }
 
@@ -572,6 +579,9 @@ void UIGridView::render(mcrf::Vector2f offset, mcrf::render::RenderContext& ctx)
                     [](const auto& a, const auto& b) { return a->z_index < b->z_index; });
                 children_need_sort = false;
             }
+            // #812: grid contents are pixel-scaled. A child of size (w, h) is drawn zoom*w by
+            // zoom*h at its grid-world position, like an entity, and localToGridWorld() (hit
+            // test, global_bounds) says the same. zoom == 1 keeps the plain offset expression.
             for (auto& child : *children) {
                 if (!child->visible) continue;
                 float child_grid_x = child->position.x / cell_width;
@@ -581,10 +591,16 @@ void UIGridView::render(mcrf::Vector2f offset, mcrf::render::RenderContext& ctx)
                     continue;
                 // #476: render() takes the PARENT's origin and adds the child's own
                 // position, so hand it the offset that lands `position` on its pixel.
-                auto pixel_pos = mcrf::Vector2f(
-                    (child->position.x - left_spritepixels) * zoom,
-                    (child->position.y - top_spritepixels) * zoom);
-                child->render(pixel_pos - child->position, ctx);
+                if (zoom == 1.0f) {
+                    auto pixel_pos = mcrf::Vector2f(
+                        child->position.x - left_spritepixels,
+                        child->position.y - top_spritepixels);
+                    child->render(pixel_pos - child->position, ctx);
+                } else {
+                    auto z = ctx.push(mcrf::render::Affine2D::scale({zoom, zoom}) *
+                                      mcrf::render::Affine2D::translate({-float(left_spritepixels), -float(top_spritepixels)}));
+                    child->render({0, 0}, ctx);
+                }
             }
         }
 
@@ -1968,7 +1984,10 @@ PyGetSetDef UIGridView::getsetters[] = {
              "Grid children are positioned in the grid's pixel-world coordinates -- the same "
              "origin as Entity positions -- NOT in the grid widget's screen-space pixels. They "
              "pan and zoom with the grid camera (center, zoom), so a child placed near an "
-             "entity stays near that entity as the camera moves. This differs from "
+             "entity stays near that entity as the camera moves. Grid contents are "
+             "pixel-scaled (#812): a child's size is in grid pixels and zoom enlarges it, "
+             "like an entity's sprite, so a 32x32 Frame is 64x64 on screen at zoom 2; its "
+             "hit area and global_bounds say the same. This differs from "
              "Frame.children, which are frame-local: since a Frame cannot pan its content, "
              "Frame children are effectively already in screen coordinates. If you want UI "
              "that floats over the grid regardless of camera position (e.g. a HUD), do not use "
@@ -1988,7 +2007,7 @@ PyGetSetDef UIGridView::getsetters[] = {
      MCRF_PROPERTY(size, "Size of the grid widget in pixels as (w, h) (Vector). This is the "
                          "viewport, not the map: the map's dimensions are grid_size."), NULL},
     {"zoom", (getter)UIGridView::get_zoom, (setter)UIGridView::set_zoom,
-     MCRF_PROPERTY(zoom, "Zoom level for rendering (float). Values greater than 1.0 magnify; less than 1.0 shrink. "
+     MCRF_PROPERTY(zoom, "Zoom level for rendering (float). Values greater than 1.0 magnify; less than 1.0 shrink. Entities and children are pixel-scaled by it (#812). "
                        "Setting a zoom below size / 536870911 raises ValueError; an animation that overshoots below it (back, elastic) displays that minimum for those ticks."), NULL},
     {"fill_color", (getter)UIGridView::get_fill_color, (setter)UIGridView::set_fill_color,
      MCRF_PROPERTY(fill_color, "Background fill color (Color). Drawn behind all tiles and entities."), NULL},
