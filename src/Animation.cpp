@@ -110,89 +110,68 @@ static void writeProperty(Target& t, const std::string& name, const AnimationVal
     }, value);
 }
 
+void Animation::resetForStart() {
+    elapsed = 0.0f;
+    originSet = false;           // #806
+    callbackTriggered = false;
+    waitingInstant = isInstant();   // #803: until begin()
+    completedWaiting = false;
+}
+
+void Animation::begin() {
+    if (!waitingInstant) return;
+    waitingInstant = false;
+    applyEndValue();
+    if (pythonCallback) triggerCallback();
+    callbackTriggered = true;
+}
+
+void Animation::applyEndValue() {
+    // Through the easing: 1.0 for a standard one, 0.0 for a ping-pong one, which so ends at
+    // its start value.
+    AnimationValue finalValue = interpolate(easingFunc(1.0f));
+    if (auto target = targetWeak.lock()) applyValue(target.get(), finalValue);
+    else if (auto entity = entityTargetWeak.lock()) applyValue(entity.get(), finalValue);
+    else if (auto entity3d = entity3dTargetWeak.lock()) applyValue(entity3d.get(), finalValue);
+    else if (auto layer = layerTargetWeak.lock()) applyValue(layer.get(), finalValue);
+}
+
 void Animation::start(std::shared_ptr<UIDrawable> target) {
     if (!target) return;
 
     targetWeak = target;
-    elapsed = 0.0f;
-    originSet = false;   // #806
-    callbackTriggered = false; // Reset callback state
+    resetForStart();
 
     readProperty(*target, targetProperty, targetValue, startValue);
-
-    // For zero-duration animations, apply final value immediately
-    if (duration <= 0.0f) {
-        AnimationValue finalValue = interpolate(easingFunc(1.0f));
-        applyValue(target.get(), finalValue);
-        if (pythonCallback && !callbackTriggered) {
-            triggerCallback();
-        }
-        callbackTriggered = true;
-    }
 }
 
 void Animation::startEntity(std::shared_ptr<UIEntity> target) {
     if (!target) return;
 
     entityTargetWeak = target;
-    elapsed = 0.0f;
-    originSet = false;   // #806
-    callbackTriggered = false; // Reset callback state
+    resetForStart();
 
     readProperty(*target, targetProperty, targetValue, startValue);
-
-    // For zero-duration animations, apply final value immediately
-    if (duration <= 0.0f) {
-        AnimationValue finalValue = interpolate(easingFunc(1.0f));
-        applyValue(target.get(), finalValue);
-        if (pythonCallback && !callbackTriggered) {
-            triggerCallback();
-        }
-        callbackTriggered = true;
-    }
 }
 
 void Animation::startEntity3D(std::shared_ptr<mcrf::Entity3D> target) {
     if (!target) return;
 
     entity3dTargetWeak = target;
-    elapsed = 0.0f;
-    originSet = false;   // #806
-    callbackTriggered = false;
+    resetForStart();
 
     // Capture the starting value from the entity (float, int, and the bone poses' AnimQuat /
     // AnimVec3, #791)
     readProperty(*target, targetProperty, targetValue, startValue);
-
-    // For zero-duration animations, apply final value immediately
-    if (duration <= 0.0f) {
-        AnimationValue finalValue = interpolate(easingFunc(1.0f));
-        applyValue(target.get(), finalValue);
-        if (pythonCallback && !callbackTriggered) {
-            triggerCallback();
-        }
-        callbackTriggered = true;
-    }
 }
 
 void Animation::startLayer(std::shared_ptr<GridLayer> target) {
     if (!target) return;
 
     layerTargetWeak = target;
-    elapsed = 0.0f;
-    originSet = false;   // #806
-    callbackTriggered = false;
+    resetForStart();
 
     readProperty(*target, targetProperty, targetValue, startValue);
-
-    if (duration <= 0.0f) {
-        AnimationValue finalValue = interpolate(easingFunc(1.0f));
-        applyValue(target.get(), finalValue);
-        if (pythonCallback && !callbackTriggered) {
-            triggerCallback();
-        }
-        callbackTriggered = true;
-    }
 }
 
 // #802: the end a delta animation reaches from `start`, checked by the target as animate()
@@ -302,27 +281,8 @@ void Animation::clearCallback() {
 void Animation::complete() {
     // Jump to end of animation
     elapsed = duration;
-
-    // Apply final value through easing function
-    // For standard easings, easingFunc(1.0) = 1.0 (no change)
-    // For ping-pong easings, easingFunc(1.0) = 0.0 (returns to start value)
-    float finalT = easingFunc(1.0f);
-    if (auto target = targetWeak.lock()) {
-        AnimationValue finalValue = interpolate(finalT);
-        applyValue(target.get(), finalValue);
-    }
-    else if (auto entity = entityTargetWeak.lock()) {
-        AnimationValue finalValue = interpolate(finalT);
-        applyValue(entity.get(), finalValue);
-    }
-    else if (auto entity3d = entity3dTargetWeak.lock()) {
-        AnimationValue finalValue = interpolate(finalT);
-        applyValue(entity3d.get(), finalValue);
-    }
-    else if (auto layer = layerTargetWeak.lock()) {
-        AnimationValue finalValue = interpolate(finalT);
-        applyValue(layer.get(), finalValue);
-    }
+    if (waitingInstant) completedWaiting = true;
+    applyEndValue();
 }
 
 void Animation::stop() {
@@ -1129,8 +1089,11 @@ bool AnimationManager::claimStep(const std::shared_ptr<AnimationSequence>& root,
         if (yields) return false;
     }
     // An animation on the property is replaced, as addAnimation()'s REPLACE does.
+    // Held to the end: dropping it may run Python, once the property has its new owner (#840).
+    std::shared_ptr<Animation> existing;
     if (lockIt != propertyLocks.end()) {
-        if (auto existing = lockIt->second.lock(); existing && !existing->isComplete()) {
+        existing = lockIt->second.lock();
+        if (existing && !existing->isComplete()) {
             if (isUpdating) {
                 existing->stop();
             } else {
@@ -1150,33 +1113,95 @@ bool AnimationManager::claimStep(const std::shared_ptr<AnimationSequence>& root,
     return true;
 }
 
+bool AnimationManager::heldByOther(const PropertyKey& key, const Animation* self) const {
+    if (claimHolder(key)) return true;
+    auto it = propertyLocks.find(key);
+    if (it == propertyLocks.end() || !lockHeld(it->second)) return false;
+    return it->second.lock().get() != self;
+}
+
+bool AnimationManager::waitingFor(const PropertyKey& key, size_t count) const {
+    for (size_t i = 0; i < count && i < animationQueue.size(); ++i) {
+        const auto& [waitKey, anim] = animationQueue[i];
+        if (waitKey == key && anim && !anim->isStopped() && anim->hasValidTarget()) return true;
+    }
+    return false;
+}
+
+bool AnimationManager::anyWaitingFor(const PropertyKey& key) const {
+    if (waitingFor(key, animationQueue.size())) return true;
+    auto lockIt = propertyLocks.find(key);
+    const auto holder = lockIt == propertyLocks.end() ? nullptr : lockIt->second.lock();
+    for (const auto& anim : pendingAnimations) {
+        if (!anim || anim->isStopped() || anim->getTargetPtr() != key.target
+            || anim->getTargetProperty() != key.property) continue;
+        // Pending are those that started during the update, and those that wait: an instant one
+        // knows which it is, any other took the property's lock when it started.
+        if (anim->isInstant() ? anim->isWaitingInstant() : anim != holder) return true;
+    }
+    return false;
+}
+
+void AnimationManager::runInstant(const PropertyKey& key, const std::shared_ptr<Animation>& anim) {
+    anim->begin();
+    if (!anim->hasValidTarget()) return;   // the callback dropped the target
+    if (!heldByOther(key, anim.get())) {
+        propertyLocks[key] = anim;
+    } else if (!anim->isComplete()) {
+        anim->stop();   // a looping one, replaced from its own callback
+        return;
+    }
+    (isUpdating ? pendingAnimations : activeAnimations).push_back(anim);
+}
+
 bool AnimationManager::handOff(const PropertyKey& key) {
     std::shared_ptr<Animation> next;
     // Queued before this update (oldest first), then queued during it (no lock of their own:
     // a 'replace' made during the update holds its lock, or was stopped).
     // Each starts from the value the step left (#802); one whose delta end is no longer
     // valid is dropped (reported below) and the next in line is tried.
+    // #803: an instant one is over as it starts, so the next in line is tried after it too. Its
+    // callback may have changed the lists (the search starts again) or given the property to
+    // something else (then nobody else takes it).
     std::vector<PyObject*> errors;
-    for (auto it = animationQueue.begin(); it != animationQueue.end(); ) {
-        if (!(it->first == key) || !it->second || it->second->isComplete()
-            || !it->second->hasValidTarget()) { ++it; continue; }
-        auto candidate = it->second;
-        it = animationQueue.erase(it);
-        if (!startQueued(candidate, errors)) continue;
-        next = candidate;
-        (isUpdating ? pendingAnimations : activeAnimations).push_back(next);
-        break;
-    }
-    if (!next) {
-        for (size_t i = 0; i < pendingAnimations.size(); ++i) {
-            auto anim = pendingAnimations[i];
-            if (!anim || anim->isComplete() || !anim->hasValidTarget()) continue;
-            if (anim->getTargetPtr() != key.target || anim->getTargetProperty() != key.property)
-                continue;
-            if (!startQueued(anim, errors)) continue;   // stopped: the pending pass skips it
-            next = anim;
-            break;
+    auto candidate = [](const std::shared_ptr<Animation>& anim) {
+        return anim && !anim->isComplete() && anim->hasValidTarget();
+    };
+    while (!next) {
+        std::shared_ptr<Animation> found;
+        bool fromPending = false;
+        for (const auto& [waitKey, anim] : animationQueue) {
+            if (waitKey == key && candidate(anim)) { found = anim; break; }
         }
+        if (!found) {
+            for (auto& anim : pendingAnimations) {
+                if (!candidate(anim) || anim->getTargetPtr() != key.target
+                    || anim->getTargetProperty() != key.property) continue;
+                found = anim;
+                fromPending = true;
+                break;
+            }
+        }
+        if (!found) break;
+        // #557: the frame is unwinding. An instant one would lose its callback: it keeps its
+        // place, and so does everything behind it.
+        if (found->isInstant() && McRFPy_API::exitPending()) break;
+        if (!fromPending) {
+            animationQueue.erase(std::find_if(animationQueue.begin(), animationQueue.end(),
+                [&found](const auto& entry) { return entry.second == found; }));
+        }
+        if (!startQueued(found, errors)) continue;   // stopped: the pending pass skips it
+        if (found->isInstant()) {
+            if (fromPending)   // runInstant() lists it again
+                std::replace(pendingAnimations.begin(), pendingAnimations.end(), found,
+                             std::shared_ptr<Animation>());
+            runInstant(key, found);
+            if (heldByOther(key, found.get())) break;
+            if (found->isComplete() || !found->hasValidTarget()) continue;
+        } else if (!fromPending) {
+            (isUpdating ? pendingAnimations : activeAnimations).push_back(found);
+        }
+        next = found;
     }
     if (next) {
         propertyLocks[key] = next;
@@ -1237,32 +1262,45 @@ void AnimationManager::cleanupPropertyLocks() {
 void AnimationManager::processQueue() {
     // Try to start queued animations whose properties are now free
     std::vector<PyObject*> errors;
-    for (auto it = animationQueue.begin(); it != animationQueue.end(); ) {
-        const auto& key = it->first;
-        auto& anim = it->second;
+    for (size_t i = 0; i < animationQueue.size(); ) {
+        const PropertyKey& key = animationQueue[i].first;
+        const auto& anim = animationQueue[i].second;
 
         // Check if property is now free
         auto lockIt = propertyLocks.find(key);
         bool propertyFree = ((lockIt == propertyLocks.end()) || !lockHeld(lockIt->second))
                             && !claimHolder(key);   // #797
 
-        if (anim && anim->isStopped()) {
-            // #800: stopped while queued (a step took the property): it never runs
-            it = animationQueue.erase(it);
-        } else if (propertyFree && anim && anim->hasValidTarget()) {
+        if (!anim || anim->isStopped() || !anim->hasValidTarget()) {
+            // #800: stopped while queued (a step took the property): it never runs. Or its
+            // target was destroyed. Let go of it only once it is out of the queue: a finalizer
+            // of its callback may change the queue (#840), which is then looked at from the top.
+            std::shared_ptr<Animation> dropped = anim;
+            animationQueue.erase(animationQueue.begin() + i);
+            const size_t left = animationQueue.size();
+            dropped.reset();
+            if (animationQueue.size() != left) i = 0;
+        } else if (!propertyFree) {
+            ++i;
+        } else if (McRFPy_API::exitPending() && (anim->isInstant() || waitingFor(key, i))) {
+            // #557, #803: the frame is unwinding. An instant one would lose its callback: it
+            // starts at the next update, if there is one, and nothing passes it.
+            ++i;
+        } else {
             // Property is free, start the animation: from the value it has now (#802)
-            auto started = anim;
             const PropertyKey startedKey = key;   // `key` and `anim` die with the entry
-            it = animationQueue.erase(it);
-            if (startQueued(started, errors)) {
+            const std::shared_ptr<Animation> started = anim;
+            animationQueue.erase(animationQueue.begin() + i);
+            if (!startQueued(started, errors)) continue;
+            if (started->isInstant()) {
+                // #803: over as it starts, so the next one waiting for the property goes now
+                // too. Its callback may have changed the queue: look at it from the top.
+                runInstant(startedKey, started);
+                i = 0;
+            } else {
                 propertyLocks[startedKey] = started;
                 activeAnimations.push_back(started);
             }
-        } else if (!anim || !anim->hasValidTarget()) {
-            // Animation target was destroyed, remove from queue
-            it = animationQueue.erase(it);
-        } else {
-            ++it;
         }
     }
     reportStartErrors(errors);
@@ -1309,8 +1347,10 @@ void AnimationManager::addAnimation(std::shared_ptr<Animation> animation,
     // #804: one that finished holds nothing either, even while Python keeps it.
     bool hasExisting = (existingIt != propertyLocks.end()) && lockHeld(existingIt->second);
 
+    // Held to the end: dropping it may run Python, once the property has its new owner (#840).
+    std::shared_ptr<Animation> existingAnim;
     if (hasExisting) {
-        auto existingAnim = existingIt->second.lock();
+        existingAnim = existingIt->second.lock();
 
         switch (conflict_mode) {
             case AnimationConflictMode::REPLACE:
@@ -1355,6 +1395,21 @@ void AnimationManager::addAnimation(std::shared_ptr<Animation> animation,
         }
     }
 
+    // #841: the property is free, but others are waiting for it (the one ahead of them ended or
+    // was stopped, and the queue has not moved up yet): this one goes behind them.
+    if (conflict_mode == AnimationConflictMode::QUEUE && anyWaitingFor(key)) {
+        if (isUpdating) pendingAnimations.push_back(animation);
+        else animationQueue.emplace_back(key, animation);
+        return;
+    }
+
+    // It starts now. #803: an instant one writes and calls back here, after whatever held the
+    // property let go of it (a refused or queued one never got this far).
+    if (animation->isInstant()) {
+        runInstant(key, animation);
+        return;
+    }
+
     // Register property lock and add animation
     propertyLocks[key] = animation;
 
@@ -1373,14 +1428,24 @@ void AnimationManager::update(float deltaTime) {
     // Set flag to defer new animations
     isUpdating = true;
 
-    // Remove completed or invalid animations
-    activeAnimations.erase(
-        std::remove_if(activeAnimations.begin(), activeAnimations.end(),
-            [deltaTime](std::shared_ptr<Animation>& anim) {
-                return !anim || !anim->update(deltaTime);
-            }),
-        activeAnimations.end()
-    );
+    // Over a list that stays put (#840): a callback may read it (mcrfpy.animations), and what
+    // it starts is pending. The finished ones leave afterwards.
+    std::vector<size_t> finished;
+    for (size_t i = 0; i < activeAnimations.size(); ++i) {
+        if (!activeAnimations[i] || !activeAnimations[i]->update(deltaTime)) finished.push_back(i);
+    }
+    if (!finished.empty()) {
+        std::vector<std::shared_ptr<Animation>> running;
+        running.reserve(activeAnimations.size() - finished.size());
+        size_t next = 0;
+        for (size_t i = 0; i < activeAnimations.size(); ++i) {
+            if (next < finished.size() && finished[next] == i) ++next;
+            else running.push_back(activeAnimations[i]);
+        }
+        // `running` takes the old list with it: dropping an animation may run Python (a
+        // finalizer of its callback), which must find the list whole.
+        activeAnimations.swap(running);
+    }
 
     // #797: chains and groups, on the same clock. Started during this loop -> pending.
     for (size_t i = 0; i < activeSequences.size(); ++i) {
@@ -1388,57 +1453,73 @@ void AnimationManager::update(float deltaTime) {
         std::shared_ptr<AnimationSequence> seq = activeSequences[i];
         if (seq->isRunning()) seq->frameUpdate(deltaTime);
     }
-    activeSequences.erase(
-        std::remove_if(activeSequences.begin(), activeSequences.end(),
-            [](std::shared_ptr<AnimationSequence>& seq) {
-                if (seq->isRunning()) return false;
-                seq->listed = false;
-                return true;
-            }),
-        activeSequences.end());
-
-    // Clear update flag
-    isUpdating = false;
+    {
+        // Likewise: the finished ones are dropped, with `running`, once the list is whole.
+        std::vector<std::shared_ptr<AnimationSequence>> running;
+        for (const auto& seq : activeSequences) {
+            if (seq->isRunning()) running.push_back(seq);
+            else seq->listed = false;
+        }
+        if (running.size() != activeSequences.size()) activeSequences.swap(running);
+    }
 
     // Clean up expired property locks (#120)
     cleanupPropertyLocks();
 
-    // Process queued animations - start any that are now unblocked (#120)
+    // Process queued animations - start any that are now unblocked (#120). Still updating: what
+    // an instant one's callback starts (#803) is pending, as from any animation's callback.
     processQueue();
 
-    // Add any animations that were created during update
+    // Add any animations that were created during update. By index: an instant one's callback
+    // may add more, handled in this same pass.
     if (!pendingAnimations.empty()) {
         std::vector<PyObject*> startErrors;   // #802: reported once the list is done with
-        for (auto& anim : pendingAnimations) {
+        for (size_t i = 0; i < pendingAnimations.size(); ++i) {
+            // Taken out of the list: handOff(), from a callback, must not find it again.
+            const std::shared_ptr<Animation> anim = std::move(pendingAnimations[i]);
             // #800: one a chain or group step replaced during this update never runs
-            if (anim && !anim->isStopped() && anim->hasValidTarget()) {
-                void* target = getAnimationTarget(anim);
-                std::string property = anim->getTargetProperty();
-                PropertyKey key{target, property};
+            if (!anim || anim->isStopped() || !anim->hasValidTarget()) continue;
+            const PropertyKey key{getAnimationTarget(anim), anim->getTargetProperty()};
 
-                // Check if this animation is already the property lock holder
-                // (this happens when addAnimation was called during update)
-                auto lockIt = propertyLocks.find(key);
-                bool isLockHolder = (lockIt != propertyLocks.end()) &&
-                                   (lockIt->second.lock() == anim);
-                bool propertyFree = ((lockIt == propertyLocks.end()) ||
-                                   !lockHeld(lockIt->second)) && !claimHolder(key);
+            // #803: an instant one that ran during the update: listed until the next one,
+            // unless something else has the property by now
+            if (anim->isInstant() && !anim->isWaitingInstant()) {
+                if (!heldByOther(key, anim.get())) activeAnimations.push_back(anim);
+                continue;
+            }
 
-                if (isLockHolder || propertyFree) {
-                    // This animation owns the lock or property is free - add it. One without
-                    // the lock was queued during the update: it starts now (#802).
-                    if (!isLockHolder && !startQueued(anim, startErrors)) continue;
+            // Check if this animation is already the property lock holder
+            // (this happens when addAnimation was called during update)
+            auto lockIt = propertyLocks.find(key);
+            const bool isLockHolder = (lockIt != propertyLocks.end()) &&
+                                      (lockIt->second.lock() == anim);
+            const bool propertyFree = ((lockIt == propertyLocks.end()) ||
+                                       !lockHeld(lockIt->second)) && !claimHolder(key);
+
+            if (isLockHolder) {
+                activeAnimations.push_back(anim);
+            } else if (!propertyFree || waitingFor(key, animationQueue.size())
+                       || (anim->isInstant() && McRFPy_API::exitPending())) {
+                // Property still locked by another animation, or others are ahead of it, or
+                // (#557) the frame is unwinding and it would lose its callback: queue it
+                animationQueue.emplace_back(key, anim);
+            } else if (startQueued(anim, startErrors)) {
+                // Queued during the update and the property is free: it starts now (#802)
+                if (anim->isInstant()) {
+                    runInstant(key, anim);
+                } else {
                     propertyLocks[key] = anim;
                     activeAnimations.push_back(anim);
-                } else {
-                    // Property still locked by another animation, re-queue
-                    animationQueue.emplace_back(key, anim);
                 }
             }
         }
         pendingAnimations.clear();
+        isUpdating = false;
         reportStartErrors(startErrors);
     }
+
+    // Clear update flag
+    isUpdating = false;
 
     handoffs.clear();   // #800: the instant is over
 
@@ -1463,9 +1544,12 @@ void AnimationManager::clear(bool completeAnimations) {
             }
         }
     }
-    activeAnimations.clear();
-    pendingAnimations.clear();
-    animationQueue.clear();
+    // Everything is out of the manager before any of it is dropped, which may run Python (#840).
+    std::vector<std::shared_ptr<Animation>> active, pending;
+    decltype(animationQueue) queued;
+    active.swap(activeAnimations);
+    pending.swap(pendingAnimations);
+    queued.swap(animationQueue);
     propertyLocks.clear();
 
     // #797: running chains and groups stop (no callback) and the engine lets them go

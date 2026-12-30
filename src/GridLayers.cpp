@@ -1022,7 +1022,7 @@ PyObject* layer_animate(Obj* self, PyObject* args, PyObject* kwds) {
         MCRF_ARGS_START \
         MCRF_ARG("property", "'offset'") \
         MCRF_ARG("target", "Target offset in grid cells: a Vector or (x, y)") \
-        MCRF_ARG("duration", "Animation duration in seconds") \
+        MCRF_ARG("duration", "Animation duration in seconds. 0 sets the value and runs the callback as soon as the animation starts: before animate() returns, or, queued behind another, when its turn comes") \
         MCRF_ARG("easing", "Easing function: Easing enum value, string name, or None for linear") \
         MCRF_ARG("delta", "If True, target is relative to the current offset") \
         MCRF_ARG("loop", "If True, the animation repeats from its start when it reaches the end") \

@@ -31,7 +31,7 @@ const window: Window
 
 === MODULE DYNAMIC ATTRIBUTES (15) ===
 attr animation_sequences (ro) :: Tuple of the running AnimationChain and AnimationGroup objects, outermost ones only, oldest first (tuple, read-only).
-attr animations (ro) :: Tuple of all currently running Animation objects (tuple, read-only).
+attr animations (ro) :: Tuple of all currently running Animation objects (tuple, read-only). One that ends or is stopped stays, with is_complete True, until an update of the animations is over, so a callback may see it; one started by an animation's callback joins when that update is over.
 attr current_scene (rw) :: The active scene (Scene | None): exactly mcrfpy.window.scene, the main window's. Assign a Scene object, or a scene name as a string, to switch scenes. During a transition it is still the scene being left; mcrfpy.transition.target is the one coming.
 attr default_font (rw) :: Font used by Caption and TerminalLayer when none is given (Font). By default the engine font, McRogueFace Mono, loaded on first use from assets/McRogueFaceMono-Regular.ttf next to the engine; OSError naming that path if it can't be loaded. Assign a Font to replace it.
 attr default_fov (rw) :: FOV algorithm (FOV) a new Grid or GridData starts with. Built-in default FOV.BASIC. A grid copies it at construction, so changing it does not affect existing grids; set grid.fov to change one.

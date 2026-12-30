@@ -399,7 +399,9 @@ static PyGetSetDef mcrfpy_module_getset[] = {
      ), NULL},
     {"animations", mcrfpy_get_animations, NULL,
      MCRF_PROPERTY(animations,
-         "Tuple of all currently running Animation objects (tuple, read-only)."
+         "Tuple of all currently running Animation objects (tuple, read-only). One that ends or is "
+         "stopped stays, with is_complete True, until an update of the animations is over, so a callback may see "
+         "it; one started by an animation's callback joins when that update is over."
      ), NULL},
     {"animation_sequences", mcrfpy_get_animation_sequences, NULL,
      MCRF_PROPERTY(animation_sequences,
@@ -2470,27 +2472,21 @@ PyObject* McRFPy_API::api_get_timers()
 PyObject* McRFPy_API::api_get_animations()
 {
     auto& manager = AnimationManager::getInstance();
-    const auto& animations = manager.getActiveAnimations();
+    const std::vector<std::shared_ptr<Animation>> animations = manager.getActiveAnimations();
 
-    PyObject* tuple = PyTuple_New(animations.size());
+    mcrf::PyRef tuple(PyTuple_New(static_cast<Py_ssize_t>(animations.size())));
     if (!tuple) return NULL;
 
     Py_ssize_t i = 0;
     for (const auto& anim : animations) {
         // Create a PyAnimation wrapper for each animation
-        PyAnimationObject* pyAnim = (PyAnimationObject*)mcrfpydef::PyAnimationType.tp_alloc(&mcrfpydef::PyAnimationType, 0);
-        if (pyAnim) {
-            pyAnim->data = anim;
-            PyTuple_SET_ITEM(tuple, i, (PyObject*)pyAnim);
-        } else {
-            // Failed to allocate - fill with None
-            Py_INCREF(Py_None);
-            PyTuple_SET_ITEM(tuple, i, Py_None);
-        }
-        i++;
+        auto* pyAnim = (PyAnimationObject*)mcrfpydef::PyAnimationType.tp_alloc(&mcrfpydef::PyAnimationType, 0);
+        if (!pyAnim) return NULL;
+        pyAnim->data = anim;
+        PyTuple_SET_ITEM(tuple.get(), i++, (PyObject*)pyAnim);
     }
 
-    return tuple;
+    return tuple.release();
 }
 
 // B7 (#395) - Driving a frame from inside mcrfpy.lock() is refused, loudly.

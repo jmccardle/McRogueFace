@@ -685,8 +685,9 @@ stops writing, its time still runs out, and the rest of the chain (later steps o
 bone included, and the next pass of a loop) runs on schedule. An
 `animate(..., conflict_mode='queue')` waits for the current step to end, then goes next; if
 the chain's next step on that component starts at the same moment, that step is the one
-cancelled, and the chain carries on. `conflict_mode='error'` raises only while a step holds
-the component.
+cancelled, and the chain carries on. (A queued animation of duration 0 writes its value and
+runs its callback between the two steps; it takes no time, so it cancels neither.)
+`conflict_mode='error'` raises only while a step holds the component.
 
 ---
 
