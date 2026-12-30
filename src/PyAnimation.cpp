@@ -394,7 +394,7 @@ PyGetSetDef PyAnimation::getsetters[] = {
     {"elapsed", (getter)get_elapsed, NULL,
      MCRF_PROPERTY(elapsed, "Elapsed time in seconds (float, read-only). Time since the animation started."), NULL},
     {"is_complete", (getter)get_is_complete, NULL,
-     MCRF_PROPERTY(is_complete, "Whether animation is complete (bool, read-only). True when elapsed >= duration or complete() was called."), NULL},
+     MCRF_PROPERTY(is_complete, "Whether animation is complete (bool, read-only). True when elapsed >= duration or complete() was called; False while it waits in a queue."), NULL},
     {"is_delta", (getter)get_is_delta, NULL,
      MCRF_PROPERTY(is_delta, "Whether animation uses delta mode (bool, read-only). In delta mode, the target value is added to the starting value."), NULL},
     {"is_looping", (getter)get_is_looping, NULL,

@@ -92,6 +92,9 @@ public:
     // Destructor - cleanup Python callback reference
     ~Animation();
     
+    // start*(): put the animation on a target and read its start value. Nothing is written yet
+    // and no callback runs, a zero duration included (#803): begin() does that, once the
+    // animation actually starts.
     // Apply this animation to a drawable
     void start(std::shared_ptr<UIDrawable> target);
     
@@ -110,6 +113,17 @@ public:
     // A delta's end is validated again from the new start, as animate() validated it; when
     // it is no longer valid this returns false with the exception set (caller holds the GIL).
     bool recaptureStart();
+
+    // #803: the animation starts now, from the start value just read: at once from
+    // addAnimation(), when it leaves the queue, or as a chain step. One that takes no time
+    // writes its end value and runs its callback here; any other has nothing to do until
+    // update(). May run Python: the caller must not be holding an iterator into a list that
+    // animate() or a chain can change.
+    void begin();
+    // Takes no time: it ends in the instant it starts (one that loops goes on writing).
+    bool isInstant() const { return duration <= 0.0f; }
+    // Instant, on its target, and begin() has not run: it is waiting in the queue.
+    bool isWaitingInstant() const { return waitingInstant; }
 
     // #742/#811: an int animation's ends checked again against its target now that it starts
     // (the start value was just read): a target's checkIntTarget() (Entity3D: sprite_index,
@@ -146,7 +160,10 @@ public:
     std::string getTargetProperty() const { return targetProperty; }
     float getDuration() const { return duration; }
     float getElapsed() const { return elapsed; }
-    bool isComplete() const { return (!loop && elapsed >= duration) || stopped; }
+    // #803: an instant one still waiting its turn is not complete (unless complete() was called).
+    bool isComplete() const {
+        return (!loop && elapsed >= duration && (!waitingInstant || completedWaiting)) || stopped;
+    }
     bool isStopped() const { return stopped; }
     bool isDelta() const { return delta; }
     bool isLooping() const { return loop; }
@@ -180,6 +197,8 @@ private:
     bool delta;                    // If true, targetValue is relative to start
     bool loop;                     // If true, animation repeats from start when complete
     bool stopped = false;          // If true, animation was stopped without completing
+    bool waitingInstant = false;   // #803: isWaitingInstant()
+    bool completedWaiting = false; // #803: complete() was called on it while it waited
     
     // RAII: Use weak_ptr for safe target tracking
     std::weak_ptr<UIDrawable> targetWeak;
@@ -211,6 +230,11 @@ private:
     // Python object cache support
     uint64_t serial_number = 0;
     
+    // Common to start*(): a fresh run on a target just set.
+    void resetForStart();
+    // Apply the end value (through the easing) to whichever target is alive.
+    void applyEndValue();
+
     // Helper to interpolate between values
     AnimationValue interpolate(float t) const;
 
@@ -393,11 +417,19 @@ private:
     std::unordered_map<PropertyKey, std::weak_ptr<Animation>, PropertyKeyHash> handoffs;
     // The first queued animation on `key` (not stopped) takes the property; returns whether one did.
     bool handOff(const PropertyKey& key);
-    // #802: start a queued animation from the property's current value. False when its delta
-    // end is no longer valid: it is stopped and the ValueError kept in `errors`, reported by
-    // reportStartErrors() once the caller is done with its lists.
+    // #802: ready a queued animation to start from the property's current value. False when its
+    // delta end is no longer valid: it is stopped and the ValueError kept in `errors`, reported
+    // by reportStartErrors() once the caller is done with its lists.
     bool startQueued(const std::shared_ptr<Animation>& anim, std::vector<PyObject*>& errors);
     void reportStartErrors(std::vector<PyObject*>& errors);
+    // #803: start an instant animation on `key`, which is free: it writes, runs its callback
+    // (which may change every list here) and is listed until the next update. It holds the
+    // property only if it loops, and then only if its callback did not give it to another.
+    void runInstant(const PropertyKey& key, const std::shared_ptr<Animation>& anim);
+    // Whether an animation or a chain step holds `key`, other than `self`.
+    bool heldByOther(const PropertyKey& key, const Animation* self) const;
+    // Whether one of the first `count` queued animations is still waiting for `key`.
+    bool waitingFor(const PropertyKey& key, size_t count) const;
     // The running root one of whose steps holds `key` now, or null.
     std::shared_ptr<AnimationSequence> claimHolder(const PropertyKey& key) const;
 

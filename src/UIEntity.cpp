@@ -1555,7 +1555,7 @@ PyMethodDef UIEntity_all_methods[] = {
          MCRF_ARGS_START
          MCRF_ARG("property", "Name of the attribute to animate: 'draw_pos' (tiles), 'x', 'y', 'pos' (pixels), 'opacity', 'sprite_index', 'sprite_offset', 'sprite_offset_x', 'sprite_offset_y', or 'shader.<uniform>'")
          MCRF_ARG("target", "Target value, of the attribute's type: a number, a Vector or (x, y), or an int (or list of ints to step through sprite frames)")
-         MCRF_ARG("duration", "Animation duration in seconds")
+         MCRF_ARG("duration", "Animation duration in seconds. 0 sets the value and runs the callback as soon as the animation starts: before animate() returns, or, queued behind another, when its turn comes")
          MCRF_ARG("easing", "Easing function: Easing enum value, string name, or None for linear")
          MCRF_ARG("delta", "If True, target is relative to current value; if False, target is absolute")
          MCRF_ARG("loop", "If True, animation repeats from start when it reaches the end (default False)")

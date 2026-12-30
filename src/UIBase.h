@@ -154,7 +154,7 @@ static PyObject* UIDrawable_to_global(T* self, PyObject* pos)
          MCRF_ARGS_START \
          MCRF_ARG("property", "Name of the attribute to animate (e.g., 'x', 'pos', 'fill_color', 'opacity'), or one channel of a Color attribute ('fill_color.r')") \
          MCRF_ARG("target", "Target value, of the attribute's type: a number, a Vector or (x, y), a Color, (r, g, b[, a]) or a color string, an int (or list of ints to step through), or a str") \
-         MCRF_ARG("duration", "Animation duration in seconds") \
+         MCRF_ARG("duration", "Animation duration in seconds. 0 sets the value and runs the callback as soon as the animation starts: before animate() returns, or, queued behind another, when its turn comes") \
          MCRF_ARG("easing", "Easing function: Easing enum value, string name, or None for linear") \
          MCRF_ARG("delta", "If True, target is relative to current value; if False, target is absolute") \
          MCRF_ARG("loop", "If True, animation repeats from start when it reaches the end (default False)") \

@@ -272,6 +272,7 @@ AnimationSequence::Adv AnimationSequence::beginStep(Ctx& c, Step& s)
                 return afterPython(c, nullptr,
                                    kind == Kind::Chain ? "AnimationChain step" : "AnimationGroup step");
             }
+            s.anim->begin();   // #803: a zero-duration step writes now (steps have no callback)
             return Adv::Running;
         }
         case Step::Type::Delay:
@@ -307,8 +308,21 @@ AnimationSequence::Adv AnimationSequence::advanceStep(Ctx& c, Step& s, double dt
             const double remaining = s.duration - s.elapsed;
             if (dt >= remaining) {
                 if (writes) s.anim->complete();   // its end value, through its easing
-                if (s.type == Step::Type::Animate) releaseStep(s);
                 s.elapsed = s.duration;
+                if (s.type == Step::Type::Animate) {
+                    // #803: an animation queued on the property may take it, run its callback and
+                    // be done, all in here.
+                    const bool wasPending = McRFPy_API::exitPending();
+                    releaseStep(s);
+                    if (!alive(c)) return Adv::Aborted;   // that callback stopped this run
+                    if (!wasPending && McRFPy_API::exitPending()) {
+                        // It raised (#569): the frame is unwinding, but this sequence did not
+                        // fail. If the run goes on, the next frame goes on from the end of
+                        // this step, which has nothing left to write.
+                        s.cancelled = true;
+                        return Adv::Running;
+                    }
+                }
                 leftover = dt - remaining;
                 return Adv::Done;
             }
