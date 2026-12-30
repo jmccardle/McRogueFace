@@ -1,4 +1,4 @@
-# mcrf: objects=[Entity3D,Model3D,Scene,Timer,Viewport3D] verified=0.7.0-dev status=ok
+# mcrf: objects=[Entity3D,Model3D,Scene,Timer,Viewport3D] verified=0.7.0-preview.3 status=ok
 # Skinned models in code - a tentacle built with Model3D.from_mesh, posed every frame
 import mcrfpy
 

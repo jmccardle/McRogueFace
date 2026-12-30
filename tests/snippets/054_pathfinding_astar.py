@@ -1,4 +1,4 @@
-# mcrf: objects=[Caption,Color,ColorLayer,Grid,Scene] verified=0.7.0-preview.1 status=ok
+# mcrf: objects=[Caption,Color,ColorLayer,Grid,Scene] verified=0.7.0-preview.3 status=ok
 # Pathfinding A* - Find path between points
 import mcrfpy
 

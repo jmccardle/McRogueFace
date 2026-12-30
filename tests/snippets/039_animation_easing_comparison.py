@@ -1,4 +1,4 @@
-# mcrf: objects=[Caption,Color,Easing,Frame,Scene,Timer] verified=0.7.0-preview.1 status=ok
+# mcrf: objects=[Caption,Color,Easing,Frame,Scene,Timer] verified=0.7.0-preview.3 status=ok
 # Easing Comparison - Multiple easings side by side
 import mcrfpy
 

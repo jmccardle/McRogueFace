@@ -1,4 +1,4 @@
-# mcrf: objects=[Grid,Scene] verified=0.7.0-preview.1 status=ok
+# mcrf: objects=[Grid,Scene] verified=0.7.0-preview.3 status=ok
 import mcrfpy
 import random
 

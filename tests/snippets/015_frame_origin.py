@@ -1,4 +1,4 @@
-# mcrf: objects=[Caption,Color,Frame,Scene,Vector] verified=0.7.0-dev status=ok
+# mcrf: objects=[Caption,Color,Frame,Scene,Vector] verified=0.7.0-preview.3 status=ok
 # Frame Origin - Rotation pivot point
 import mcrfpy
 

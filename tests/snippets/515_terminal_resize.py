@@ -1,4 +1,4 @@
-# mcrf: objects=[Color,Grid,Scene,TerminalLayer] verified=0.7.0-preview.1 status=ok
+# mcrf: objects=[Color,Grid,Scene,TerminalLayer] verified=0.7.0-preview.3 status=ok
 # Resizing - detach the layer, resize it, attach it to a Grid of the new size
 import mcrfpy
 
