@@ -1128,6 +1128,20 @@ bool AnimationManager::waitingFor(const PropertyKey& key, size_t count) const {
     return false;
 }
 
+bool AnimationManager::anyWaitingFor(const PropertyKey& key) const {
+    if (waitingFor(key, animationQueue.size())) return true;
+    auto lockIt = propertyLocks.find(key);
+    const auto holder = lockIt == propertyLocks.end() ? nullptr : lockIt->second.lock();
+    for (const auto& anim : pendingAnimations) {
+        if (!anim || anim->isStopped() || anim->getTargetPtr() != key.target
+            || anim->getTargetProperty() != key.property) continue;
+        // Pending are those that started during the update, and those that wait: an instant one
+        // knows which it is, any other took the property's lock when it started.
+        if (anim->isInstant() ? anim->isWaitingInstant() : anim != holder) return true;
+    }
+    return false;
+}
+
 void AnimationManager::runInstant(const PropertyKey& key, const std::shared_ptr<Animation>& anim) {
     anim->begin();
     if (!anim->hasValidTarget()) return;   // the callback dropped the target
@@ -1379,6 +1393,14 @@ void AnimationManager::addAnimation(std::shared_ptr<Animation> animation,
                 PyGILState_Release(gstate);
                 return;
         }
+    }
+
+    // #841: the property is free, but others are waiting for it (the one ahead of them ended or
+    // was stopped, and the queue has not moved up yet): this one goes behind them.
+    if (conflict_mode == AnimationConflictMode::QUEUE && anyWaitingFor(key)) {
+        if (isUpdating) pendingAnimations.push_back(animation);
+        else animationQueue.emplace_back(key, animation);
+        return;
     }
 
     // It starts now. #803: an instant one writes and calls back here, after whatever held the

@@ -430,6 +430,8 @@ private:
     bool heldByOther(const PropertyKey& key, const Animation* self) const;
     // Whether one of the first `count` queued animations is still waiting for `key`.
     bool waitingFor(const PropertyKey& key, size_t count) const;
+    // #841: whether anything is waiting its turn on `key`, queued before or during this update.
+    bool anyWaitingFor(const PropertyKey& key) const;
     // The running root one of whose steps holds `key` now, or null.
     std::shared_ptr<AnimationSequence> claimHolder(const PropertyKey& key) const;
 
