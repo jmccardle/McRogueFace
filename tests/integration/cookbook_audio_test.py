@@ -7,10 +7,9 @@ a sound left behind. This test runs itself again in a child engine with `--headl
 * every entry of the manifest that makes a sound (its source says Sound or Music) is run
   and left with Esc: `get_metrics()["audio_playing"]` must be 0 afterwards;
 * injected entries start a looping Music/Sound and hold it in a global, in a closure of a
-  timer callback, in an attribute of an object, and in a scene's on_exit: all are stopped;
-* an entry that starts audio and keeps NO reference to it is the engine gap: nothing in
-  Python can list or stop it (a playing Sound/Music is kept alive by the engine alone), so
-  the launcher says so on stderr instead of staying silent. The test requires that line.
+  timer callback, in an attribute of an object, in a scene's on_exit, or keep no reference to
+  it at all (the engine alone keeps it, #725): all are stopped, and nothing is said on stderr;
+* what was playing before the entry started plays on.
 """
 import io
 import os
@@ -95,7 +94,7 @@ check(len(sounding) >= 1, "no entry of the manifest makes a sound: the test prov
 for entry in sounding:
     said = run(entry, "%s %s" % (entry.kind, entry.name), False)
     check(playing() == 0, "%s %s: %d audio source(s) still playing after Esc" % (entry.kind, entry.name, playing()))
-    check("cannot reach" not in said, "%s %s: %s" % (entry.kind, entry.name, said))
+    check(not said, "%s %s: said on stderr: %s" % (entry.kind, entry.name, said))
     check(app.running is None and mcrfpy.current_scene is app.menu, "%s: not back in the menu" % entry.name)
 
 HEAD = ("import mcrfpy\n"
@@ -121,6 +120,10 @@ CASES = {
         "        self.music = mcrfpy.Music(%r); self.music.loop = True; self.music.play()\n"
         "scene = S('audio720b')\nscene.children.append(mcrfpy.Frame(pos=(0, 0), size=(50, 50)))\n"
         "mcrfpy.current_scene = scene\n" % SOUND, 0),
+    "a Music nothing refers to": (
+        "m = mcrfpy.Music(%r); m.loop = True; m.play(); del m\nimport gc; gc.collect()\n" % SOUND, 0),
+    "a Sound's play_varied() voices, nothing referring to it": (
+        "s = mcrfpy.Sound(%r, loop=True); s.play_varied(); s.play_varied(); del s\n" % SOUND, 0),
 }
 with tempfile.TemporaryDirectory() as tmp:
     for what, (body, _) in CASES.items():
@@ -130,21 +133,25 @@ with tempfile.TemporaryDirectory() as tmp:
         expect = "on_exit" not in what     # on_exit has not played anything yet
         said = run(cookbook.Entry("recipe", "Bad", "Audio720", "audio720", path=path), what, expect)
         check(playing() == 0, "%s: %d audio source(s) still playing after Esc" % (what, playing()))
-        check("cannot reach" not in said, "%s: %s" % (what, said))
+        check(not said, "%s: said on stderr: %s" % (what, said))
 
-    # The gap: audio nothing refers to.
+    # Audio that was playing before the entry started is not the entry's.
+    before = mcrfpy.Music(SOUND)
+    before.loop = True
+    before.play()
     path = os.path.join(tmp, "audio720.py")
     with open(path, "w") as f:
-        f.write(HEAD + "m = mcrfpy.Music(%r); m.loop = True; m.play(); del m\nimport gc; gc.collect()\n" % SOUND)
+        f.write(HEAD + "m = mcrfpy.Music(%r); m.loop = True; m.play(); del m\n" % SOUND)
     said = run(cookbook.Entry("recipe", "Bad", "Audio720", "audio720", path=path),
-               "an entry that keeps no reference to its music", True)
-    check("cannot reach" in said, "the launcher did not say it could not stop audio: %r" % said)
-    check(playing() > 0, "the engine gap is closed (the unreachable music stopped): update this test and the docs")
+               "an entry started while music plays", True)
+    check(mcrfpy.audio.playing == (before,), "only the music from before the entry should be playing: %r"
+          % (mcrfpy.audio.playing,))
     check(app.running is None and mcrfpy.current_scene is app.menu, "not back in the menu")
+    before.stop()
 
 if failures:
     print("%d failure(s)" % len(failures))
     sys.exit(1)
-print("PASS: %d sounding entries and %d injected cases stop their audio; the unreachable case is reported" %
+print("PASS: %d sounding entries and %d injected cases stop their audio, and only theirs" %
       (len(sounding), len(CASES)))
 sys.exit(0)

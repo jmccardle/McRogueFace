@@ -801,16 +801,12 @@ McRogueFace is a C++ game engine with Python scripting support, designed for cre
   whatever scene the entry makes current. `back()` first makes
   the menu current (the entry's scenes' `on_exit` runs then, still under the entry's exception
   and exit hooks, so a raise or `sys.exit()` there is reported in the menu, not fatal), then
-  stops every timer and animation that is left (including ones `on_exit` started), stops the
-  `Sound`/`Music` objects reachable from the entry's globals, its timers' callbacks and its
-  scenes (closures, defaults, bound methods and attributes of its own objects included),
+  stops every timer and animation that is left (including ones `on_exit` started), stops every
+  source in `mcrfpy.audio.playing` that was not playing before the entry started (#725),
   restores `EngineState` and unregisters the entry's scenes. The directory of the entry is put
   first on `sys.path`, as for a main script (#452), and the modules it imported from there are
   dropped when it ends.
-  **Engine gaps (candidate issues):** a playing `Sound`/`Music` nothing refers to any more is
-  kept alive by the engine alone and cannot be listed or stopped from Python; the launcher
-  can only report it on stderr (`left N audio source(s) playing that the launcher cannot
-  reach`), and `cookbook_audio_test.py` pins that. The engine does not expose a scene
+  **Engine gap (candidate issue):** the engine does not expose a scene
   transition in progress (target, duration), so an entry that has registered a scene but not
   made one current is shown as "Starting ... (Esc cancels)" for as long as it takes; only an
   entry with no scene of its own after 1.5 s is reported as broken.
@@ -830,7 +826,7 @@ McRogueFace is a C++ game engine with Python scripting support, designed for cre
 - **Gates**: `tests/integration/cookbook_launcher_test.py` runs EVERY entry through the menu
   (Enter, 30 frames, a frame that is not blank and not the menu's, Esc, nothing left behind),
   plus misbehaving entries (raising, `sys.exit`, raising `on_exit`, a 3 s transition);
-  `cookbook_audio_test.py` re-runs itself with `--audio-on` and requires Esc to stop the audio;
+  `cookbook_audio_test.py` re-runs itself with `--audio-on` and requires Esc to stop the audio an entry started, held or not, and no other;
   `cookbook_demos_standalone_test.py` runs every demo as a main script with `--screenshot`; `cookbook_demos_test.py` asserts a real interaction per demo;
   `cookbook_manifest_test.py` holds the build's `recipes/` to the manifest byte for byte;
   `cookbook_launcher_focus_test.py` keeps Esc and F1 from an entry's focused widget;
