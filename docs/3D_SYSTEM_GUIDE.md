@@ -1019,7 +1019,10 @@ crane or a character: one tree per object.
 cube). It is still a node: its children draw, and a model-less parent never hides them from
 frustum culling, because each child is culled by its own bounds (a model-less entity's own are
 a point). So the root of a tree is usually a model-less handle that stands on the grid, and
-the visible parts hang under it.
+the visible parts hang under it. A visible entity with no model **and** no children draws
+nothing at all, which is usually a mistake, so the first one a frame draws (its origin in view)
+prints one warning on stderr, naming it and its position (once per run, not per entity); it
+does not raise, because a group may get its model or children after its first frame.
 
 <!-- snippet: 531_3d_moving_parts region=build -->
 ```python

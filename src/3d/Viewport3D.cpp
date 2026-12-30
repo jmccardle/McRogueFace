@@ -1,7 +1,9 @@
 // Viewport3D.cpp - 3D rendering viewport implementation
 
 #include "Viewport3D.h"
+#include <atomic>
 #include <limits>
+#include "Capability.h"
 #include <sstream>
 #include <stdexcept>
 #include "PyWrap.h"
@@ -614,6 +616,29 @@ struct EntityDraw {
     mat4 world;
 };
 
+// #794: since #655 a model-less entity is an invisible group node, right for a parent and
+// almost always a mistake for a leaf. The first one the entity pass draws (visible, with no
+// model and no children, inside the frustum: it is tested by its origin) is reported once per
+// process, not per entity. It is a stderr warning (mcrf::warnOnceAbout, as #742's draw-time
+// reports), not a Python warning: the pass runs no Python ("the lists own the entities" below),
+// and a warnings hook could raise or edit the lists mid-pass. Never raises: an empty group is a
+// legitimate transient state. After it fires, the cost per entity is one relaxed atomic load.
+std::atomic<bool> g_warnedEmptyEntity{false};
+
+void warnEmptyEntity(Entity3D& entity, const mat4& world) {
+    if (g_warnedEmptyEntity.load(std::memory_order_relaxed)) return;
+    auto kids = entity.getChildren();
+    if (entity.getModel() || (kids && !kids->empty())) return;
+    g_warnedEmptyEntity.store(true, std::memory_order_relaxed);
+    std::ostringstream msg;
+    msg << "an Entity3D with no model and no children draws nothing";
+    if (!entity.getName().empty()) msg << " (name \"" << entity.getName() << "\")";
+    msg << " at world (" << world.at(3, 0) << ", " << world.at(3, 1) << ", " << world.at(3, 2)
+        << "): give it a model, such as Model3D.cube(), or add children. Reported once; "
+           "other such entities are not listed.";
+    mcrf::warnOnceAbout("Entity3D.empty_leaf", msg.str());
+}
+
 // #653: collect the visible entities of a subtree with their world matrices (parent's world x
 // the entity's local matrix, computed once per entity per frame). A hidden entity hides its
 // subtree. Culling is per entity, by its own world-space bounds (#628): a parent outside the
@@ -630,6 +655,7 @@ void collectEntityDraws(const std::shared_ptr<Entity3D>& entity, const mat4* par
     const BoundingSphere bounds = entity->worldBounds(world);
     ++considered;
     if (frustum.containsSphere(bounds.center, bounds.radius)) {
+        warnEmptyEntity(*entity, world);
         out.push_back({entity.get(), world});
     } else {
         ++culled;
