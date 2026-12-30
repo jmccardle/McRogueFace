@@ -1,4 +1,4 @@
-# mcrf: objects=[Scene,Sprite] verified=0.7.0-preview.3 status=ok
+# mcrf: objects=[Scene,Sprite] verified=0.7.0 status=ok
 # Sprite Quick Reference - create, scale, animate a sprite
 import mcrfpy
 

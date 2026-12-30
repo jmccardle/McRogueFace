@@ -1,4 +1,4 @@
-# mcrf: objects=[Caption,Scene,Transition] verified=0.7.0-preview.3 status=ok
+# mcrf: objects=[Caption,Scene,Transition] verified=0.7.0 status=ok
 import mcrfpy
 
 # Create scenes

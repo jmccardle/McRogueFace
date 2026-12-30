@@ -1,4 +1,4 @@
-# mcrf: objects=[Easing,Grid,Scene,Timer] verified=0.7.0-preview.3 status=ok
+# mcrf: objects=[Easing,Grid,Scene,Timer] verified=0.7.0 status=ok
 import mcrfpy
 import random
 

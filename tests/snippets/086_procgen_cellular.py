@@ -1,4 +1,4 @@
-# mcrf: objects=[Caption,Grid,Scene] verified=0.7.0-preview.3 status=ok
+# mcrf: objects=[Caption,Grid,Scene] verified=0.7.0 status=ok
 # Procgen Cellular - Cave generation
 import mcrfpy
 import random

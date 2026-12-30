@@ -1,4 +1,4 @@
-# mcrf: objects=[Caption,Color,Frame,Scene] verified=0.7.0-preview.3 status=ok
+# mcrf: objects=[Caption,Color,Frame,Scene] verified=0.7.0 status=ok
 # Window Properties - Access window settings
 import mcrfpy
 

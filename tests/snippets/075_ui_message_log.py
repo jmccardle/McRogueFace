@@ -1,4 +1,4 @@
-# mcrf: objects=[Caption,Color,Frame,Scene,Timer] verified=0.7.0-preview.3 status=ok
+# mcrf: objects=[Caption,Color,Frame,Scene,Timer] verified=0.7.0 status=ok
 # UI Message Log - Scrolling text messages
 import mcrfpy
 

@@ -1,4 +1,4 @@
-# mcrf: objects=[Caption,Color,Scene] verified=0.7.0-preview.3 status=ok
+# mcrf: objects=[Caption,Color,Scene] verified=0.7.0 status=ok
 # Hello Caption - Display text on screen
 import mcrfpy
 

@@ -1,4 +1,4 @@
-# mcrf: objects=[Caption,Color,Frame,Scene] verified=0.7.0-preview.3 status=ok
+# mcrf: objects=[Caption,Color,Frame,Scene] verified=0.7.0 status=ok
 # Frame Visibility - Show and hide elements
 import mcrfpy
 

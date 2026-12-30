@@ -1,4 +1,4 @@
-# mcrf: objects=[AnimationChain,AnimationGroup,Easing,Entity3D,Model3D,Scene,Viewport3D] verified=0.7.0-preview.3 status=ok
+# mcrf: objects=[AnimationChain,AnimationGroup,Easing,Entity3D,Model3D,Scene,Viewport3D] verified=0.7.0 status=ok
 # Bone animation - a looping breath as one AnimationChain, and a pose over a playing clip
 import mcrfpy
 

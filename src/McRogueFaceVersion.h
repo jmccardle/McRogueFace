@@ -1,7 +1,7 @@
 #pragma once
 
 // McRogueFace version string (#164)
-#define MCRFPY_VERSION "0.7.0-dev"
+#define MCRFPY_VERSION "0.7.0"
 
 // #718: the version as an engine binary carries it, so that mcrf_project can read the version
 // of an engine it cannot run (a Windows build, on Linux). Compiled in once, by McRFPy_API.cpp;

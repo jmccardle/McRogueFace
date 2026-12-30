@@ -1,4 +1,4 @@
-# mcrf: objects=[Caption,Color,ColorLayer,Entity,Frame,Grid,InputState,MouseButton,Scene,TileLayer] verified=0.7.0-preview.3 status=ok
+# mcrf: objects=[Caption,Color,ColorLayer,Entity,Frame,Grid,InputState,MouseButton,Scene,TileLayer] verified=0.7.0 status=ok
 import mcrfpy
 
 scene = mcrfpy.Scene("game")

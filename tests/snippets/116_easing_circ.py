@@ -1,4 +1,4 @@
-# mcrf: objects=[Caption,Color,Easing,Frame,Scene,Timer] verified=0.7.0-preview.3 status=ok
+# mcrf: objects=[Caption,Color,Easing,Frame,Scene,Timer] verified=0.7.0 status=ok
 # Easing Circular - Circular motion curve
 import mcrfpy
 

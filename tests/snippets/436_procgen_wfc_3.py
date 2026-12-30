@@ -1,4 +1,4 @@
-# mcrf: objects=[Grid,Scene,Texture] verified=0.7.0-preview.3 status=ok
+# mcrf: objects=[Grid,Scene,Texture] verified=0.7.0 status=ok
 # The WFC class from the Quick Start.
 import mcrfpy
 import random

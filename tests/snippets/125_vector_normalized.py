@@ -1,4 +1,4 @@
-# mcrf: objects=[Caption,Color,Frame,Scene,Vector] verified=0.7.0-preview.3 status=ok
+# mcrf: objects=[Caption,Color,Frame,Scene,Vector] verified=0.7.0 status=ok
 # Vector Normalized - Unit vectors
 import mcrfpy
 

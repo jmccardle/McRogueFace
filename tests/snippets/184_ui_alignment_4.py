@@ -1,4 +1,4 @@
-# mcrf: objects=[Alignment,Frame,Scene] verified=0.7.0-preview.3 status=ok
+# mcrf: objects=[Alignment,Frame,Scene] verified=0.7.0 status=ok
 import mcrfpy
 
 scene = mcrfpy.Scene("ui_alignment_freeze")
