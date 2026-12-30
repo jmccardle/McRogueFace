@@ -405,8 +405,10 @@ own. Metallic, roughness, normal, occlusion and emissive maps, `alphaMode` and e
 material property are ignored; a texel with alpha below 0.5 is cut out, as on every 3D
 texture.
 
-The loader does **not** apply the transforms of the file's scene nodes (other than skin
-joints). A model without materials draws in its vertex colours, white when it has none (tint
+The loader does **not** apply the transforms of the file's scene nodes to its meshes. A skin is
+the exception, as glTF defines it: a joint's transform includes every node above it, joint or
+not, so Blender's "Armature" node turns, scales and (in a clip) animates the skeleton below it,
+while a skinned mesh's own node is ignored. A model without materials draws in its vertex colours, white when it has none (tint
 it with `color`). A model authored Z-up, or rotated by its scene node, needs a `pitch` or
 `rotation` to stand up.
 
@@ -424,7 +426,9 @@ by weight, so the mesh bends where the bones meet.
 
 A skinned model's skeleton is readable from Python: `bone_names` (by bone index),
 `bone_parents` (each bone's parent index, -1 for a root), `bone_rest` (each bone's rest pose
-relative to its parent, as `(translation, rotation, scale)`) and `bone_index(name)`. An
+relative to its parent, as `(translation, rotation, scale)`) and `bone_index(name)`. Only the
+skin's joints are bones: a file's other nodes above them (Blender's "Armature") move the
+skeleton, but are not listed, are not part of `bone_rest` and cannot be posed. An
 `Entity3D` holding the model can pose any bone, and a pose works whether a clip plays or not.
 
 **Rotations are quaternions `(x, y, z, w)`, w last,** as in glTF (not `(w, x, y, z)`). A

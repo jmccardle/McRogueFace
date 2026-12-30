@@ -181,9 +181,9 @@ void AnimationChannel::sample(float time, vec3& trans_out, quat& rot_out, vec3& 
 void AnimationClip::sample(float time, std::vector<BoneTRS>& trs,
                            std::vector<unsigned char>& mask) const
 {
-    const int num_bones = static_cast<int>(trs.size());
+    const int slots = static_cast<int>(trs.size());
     for (const auto& channel : channels) {
-        if (channel.bone_index < 0 || channel.bone_index >= num_bones) continue;
+        if (channel.bone_index < 0 || channel.bone_index >= slots) continue;
         BoneTRS& b = trs[channel.bone_index];
         // Each channel writes only its own component; the others keep what the layer below
         // (the rest pose) put there (#795: a missing rotation or scale used to become
@@ -1646,8 +1646,9 @@ std::shared_ptr<Model3D> Model3D::load(const std::string& path)
 
     // Load skeleton and animations if present
     if (model->has_skeleton_) {
-        model->loadSkeleton(data, bone_of_joint);
-        model->loadAnimations(data, bone_of_joint);
+        std::vector<const void*> node_ptrs;
+        model->loadSkeleton(data, bone_of_joint, node_ptrs);
+        model->loadAnimations(data, bone_of_joint, node_ptrs);
     }
 
     cgltf_free(data);
@@ -1852,6 +1853,49 @@ int Model3D::findJointIndex(void* cgltf_skin_ptr, void* node_ptr)
     return -1;
 }
 
+namespace {
+
+/// The joint whose bone is the parent of `joint`'s: the nearest ancestor node that is a joint
+/// of the skin (#801: not only its direct parent), as a joint index, or -1. `between`, if
+/// given, gets the non-joint nodes passed on the way (all the way up for a root), nearest
+/// first. No node cycle may be left among the ancestors (jointOrder refuses one).
+int parentJoint(const cgltf_skin* skin, const cgltf_node* joint,
+                std::vector<const cgltf_node*>* between = nullptr)
+{
+    for (const cgltf_node* p = joint->parent; p; p = p->parent) {
+        for (size_t i = 0; i < skin->joints_count; i++) {
+            if (skin->joints[i] == p) return static_cast<int>(i);
+        }
+        if (between) between->push_back(p);
+    }
+    return -1;
+}
+
+/// A node's local transform and its components (#795): the file's T / R / S, or its matrix
+/// kept as it is and decomposed.
+mat4 nodeLocal(const cgltf_node* node, BoneTRS& trs)
+{
+    if (node->has_matrix) {
+        mat4 m;
+        for (int j = 0; j < 16; j++) m.m[j] = node->matrix[j];
+        decomposeTRS(m, trs.t, trs.r, trs.s);
+        return m;
+    }
+    trs = BoneTRS{};
+    if (node->has_translation) {
+        trs.t = vec3(node->translation[0], node->translation[1], node->translation[2]);
+    }
+    if (node->has_rotation) {
+        trs.r = quat(node->rotation[0], node->rotation[1], node->rotation[2], node->rotation[3]);
+    }
+    if (node->has_scale) {
+        trs.s = vec3(node->scale[0], node->scale[1], node->scale[2]);
+    }
+    return trs.toMatrix();
+}
+
+}  // namespace
+
 bool Model3D::jointOrder(void* cgltf_skin_ptr, size_t node_count, std::vector<int>& bone_of_joint)
 {
     cgltf_skin* skin = static_cast<cgltf_skin*>(cgltf_skin_ptr);
@@ -1870,10 +1914,8 @@ bool Model3D::jointOrder(void* cgltf_skin_ptr, size_t node_count, std::vector<in
             }
         }
     }
-    // A joint's parent is its node's parent when that is a joint of the skin; otherwise the
-    // joint is a root (a non-joint ancestor's transform is not part of the skeleton).
     std::vector<int> parent(n);
-    for (size_t i = 0; i < n; ++i) parent[i] = findJointIndex(skin, skin->joints[i]->parent);
+    for (size_t i = 0; i < n; ++i) parent[i] = parentJoint(skin, skin->joints[i]);
     // Stable parent-first order: each joint in file order, after its unplaced ancestors. A
     // file already parent-first keeps its order. (No joint cycle: the node walk refused one.)
     bone_of_joint.assign(n, -1);
@@ -1888,7 +1930,8 @@ bool Model3D::jointOrder(void* cgltf_skin_ptr, size_t node_count, std::vector<in
     return true;
 }
 
-void Model3D::loadSkeleton(void* cgltf_data_ptr, const std::vector<int>& bone_of_joint)
+void Model3D::loadSkeleton(void* cgltf_data_ptr, const std::vector<int>& bone_of_joint,
+                           std::vector<const void*>& node_ptrs)
 {
     cgltf_data* data = static_cast<cgltf_data*>(cgltf_data_ptr);
     if (!data || data->skins_count == 0) {
@@ -1911,41 +1954,34 @@ void Model3D::loadSkeleton(void* cgltf_data_ptr, const std::vector<int>& bone_of
         // Name
         bone.name = joint->name ? joint->name : ("bone_" + std::to_string(i));
 
-        // Find parent index
-        const int parent_joint = findJointIndex(skin, joint->parent);
+        // The parent bone, and the non-joint nodes on the way to it (#801): kept as nodes
+        // rather than multiplied into this bone's rest, so that a clip can animate them, the
+        // bone's own channels and poses stay relative to its own node, and a chain that
+        // shears (which no T / R / S rest can hold) composes exactly.
+        std::vector<const cgltf_node*> between;
+        const int parent_joint = parentJoint(skin, joint, &between);
         bone.parent_index = parent_joint < 0 ? -1 : bone_of_joint[parent_joint];
-
-        // Local transform, and its components (#795)
-        if (joint->has_matrix) {
-            for (int j = 0; j < 16; j++) {
-                bone.local_transform.m[j] = joint->matrix[j];
-            }
-            decomposeTRS(bone.local_transform, bone.rest_translation, bone.rest_rotation,
-                         bone.rest_scale);
-        } else {
-            // Compose from TRS
-            vec3 t(0, 0, 0);
-            quat r;
-            vec3 s(1, 1, 1);
-
-            if (joint->has_translation) {
-                t = vec3(joint->translation[0], joint->translation[1], joint->translation[2]);
-            }
-            if (joint->has_rotation) {
-                r = quat(joint->rotation[0], joint->rotation[1],
-                         joint->rotation[2], joint->rotation[3]);
-            }
-            if (joint->has_scale) {
-                s = vec3(joint->scale[0], joint->scale[1], joint->scale[2]);
-            }
-
-            bone.local_transform = mat4::translate(t) * r.toMatrix() * mat4::scale(s);
-            bone.rest_translation = t;
-            bone.rest_rotation = r;
-            bone.rest_scale = s;
+        for (auto it = between.rbegin(); it != between.rend(); ++it) {
+            auto known = std::find(node_ptrs.begin(), node_ptrs.end(), *it);
+            bone.via.push_back(static_cast<int>(known - node_ptrs.begin()));
+            if (known != node_ptrs.end()) continue;   // shared with another bone
+            node_ptrs.push_back(*it);
+            SkeletonNode node;
+            node.local_transform = nodeLocal(*it, node.rest);
+            skeleton_.nodes.push_back(node);
         }
 
+        // Local transform, and its components (#795)
+        BoneTRS rest;
+        bone.local_transform = nodeLocal(joint, rest);
+        bone.rest_translation = rest.t;
+        bone.rest_rotation = rest.r;
+        bone.rest_scale = rest.s;
+
         default_bone_transforms_[b] = bone.local_transform;
+    }
+    for (const SkeletonNode& node : skeleton_.nodes) {
+        default_bone_transforms_.push_back(node.local_transform);   // the slots after the bones
     }
     for (size_t b = 0; b < skeleton_.bones.size(); b++) {
         if (skeleton_.bones[b].parent_index < 0) skeleton_.root_bones.push_back(static_cast<int>(b));
@@ -1998,7 +2034,8 @@ void Model3D::computeRestIsBind()
 // Animation Loading from glTF
 // =============================================================================
 
-void Model3D::loadAnimations(void* cgltf_data_ptr, const std::vector<int>& bone_of_joint)
+void Model3D::loadAnimations(void* cgltf_data_ptr, const std::vector<int>& bone_of_joint,
+                             const std::vector<const void*>& node_ptrs)
 {
     cgltf_data* data = static_cast<cgltf_data*>(cgltf_data_ptr);
     if (!data || data->skins_count == 0) return;
@@ -2020,8 +2057,15 @@ void Model3D::loadAnimations(void* cgltf_data_ptr, const std::vector<int>& bone_
 
             AnimationChannel channel;
             const int joint = findJointIndex(skin, chan->target_node);
-            if (joint < 0) continue;  // Not a bone we're tracking
-            channel.bone_index = bone_of_joint[joint];   // #798: the joint's bone
+            if (joint >= 0) {
+                channel.bone_index = bone_of_joint[joint];   // #798: the joint's bone
+            } else {
+                // #801: a non-joint node above a joint (Blender's Armature) moves the skeleton
+                auto node = std::find(node_ptrs.begin(), node_ptrs.end(), chan->target_node);
+                if (node == node_ptrs.end()) continue;  // No joint is below it: moves no bone
+                channel.bone_index = static_cast<int>(skeleton_.bones.size() +
+                                                      (node - node_ptrs.begin()));
+            }
 
             // Determine path type
             switch (chan->target_path) {
@@ -3518,7 +3562,8 @@ PyGetSetDef Model3D::getsetters[] = {
          "Bone names (tuple[str, ...], read-only), by bone index. Bones are parent-first: a glTF "
          "skin that lists a child joint before its parent is reordered at load (one already "
          "parent-first keeps its order). A glTF joint with no name is 'bone_<joint index in the "
-         "file>'. Empty for a model without a skeleton."), NULL},
+         "file>'. Only the skin's joints are bones: other nodes above them move the skeleton but "
+         "are not listed. Empty for a model without a skeleton."), NULL},
     {"bone_parents", get_bone_parents, NULL,
      MCRF_PROPERTY(bone_parents,
          "Each bone's parent index (tuple[int, ...], read-only), by bone index; -1 for a root bone. "
@@ -3527,7 +3572,9 @@ PyGetSetDef Model3D::getsetters[] = {
      MCRF_PROPERTY(bone_rest,
          "Each bone's rest pose relative to its parent (tuple[tuple[tuple[float, float, float], "
          "tuple[float, float, float, float], tuple[float, float, float]], ...], read-only), by bone index: "
-         "(translation, rotation, scale), the rotation a unit quaternion (x, y, z, w), w last as in glTF."), NULL},
+         "(translation, rotation, scale), the rotation a unit quaternion (x, y, z, w), w last as in glTF. "
+         "For a glTF joint it is the joint node's own transform: a node that is not a joint above it (Blender's "
+         "'Armature') also moves the bone, and is not included."), NULL},
     {NULL}
 };
 
