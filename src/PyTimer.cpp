@@ -10,10 +10,11 @@
 // #383: A timer's epoch must come from the SAME clock that ticks it: GameEngine's
 // simulation_time, in both modes (#824). Headless step()/advance() move it; windowed,
 // each frame moves it by its dt. Never runtime (wall time since startup): stamped from
-// it, the first fire would depend on process-startup timing.
+// it, the first fire would depend on process-startup timing. It is the clock's live reading
+// (#839): a timer made late in a slow callback starts then, not when the frame began.
 static int timer_now() {
     if (!Resources::game) return 0;
-    return Resources::game->getSimulationTime();
+    return Resources::game->liveSimulationTime();
 }
 
 PyObject* PyTimer::repr(PyObject* self) {

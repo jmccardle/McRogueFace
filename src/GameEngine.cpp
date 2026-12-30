@@ -664,6 +664,8 @@ void GameEngine::run()
 
     frameTime = 0.016f; // Initialize to ~60 FPS
     clock.restart();
+    live_clock = !headless;   // #839
+    frame_dt_pending = true;
 
 #ifdef __EMSCRIPTEN__
     // Browser: use callback-based loop (non-blocking)
@@ -729,6 +731,7 @@ void GameEngine::doFrame()
     // does for step()/advance(); so in play simulation_time is the live clock. Headless,
     // only step()/advance() move it (a headless --run-forever loop leaves it frozen: #448).
     if (!headless) advanceSimulationClock(frameTime);
+    frame_dt_pending = false;
     // #341: simulation metrics belong to this frame's sim pass; render counters are
     // cleared/published around the render pass below.
     metrics.beginSimFrame();
@@ -827,6 +830,7 @@ void GameEngine::doFrame()
 
     currentFrame++;
     frameTime = clock.restart();
+    frame_dt_pending = true;
     float fps = 1 / frameTime;
 
     // Update profiling metrics
@@ -866,6 +870,14 @@ void GameEngine::advanceSimulationClock(float dt)
     const double whole = std::floor(simulation_carry_ms);
     simulation_carry_ms -= whole;
     simulation_time += static_cast<int>(whole);
+}
+
+int GameEngine::liveSimulationTime() const
+{
+    if (!live_clock) return simulation_time;
+    double ms = simulation_carry_ms + static_cast<double>(clock.elapsedMicroseconds()) / 1000.0;
+    if (frame_dt_pending) ms += static_cast<double>(frameTime) * 1000.0;
+    return simulation_time + static_cast<int>(std::floor(ms));
 }
 
 bool GameEngine::advanceTransition(mcrf::EngineWindow& w, float dt)

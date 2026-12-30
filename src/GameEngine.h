@@ -376,6 +376,10 @@ private:
     // move it; windowed, each frame moves it by its dt (advanceSimulationClock).
     int simulation_time = 0;
     double simulation_carry_ms = 0.0;  // #824: sub-ms rest of the live frames' dt, carried
+    // #839: the frame clock is running (run()'s loop), and whether frameTime is still to be added
+    // to simulation_time (between the frame clock's reading and the next frame's advance).
+    bool live_clock = false;
+    bool frame_dt_pending = false;
     bool simulation_clock_paused = false;  // True when simulation is paused (waiting for step())
     
     // (#732 S5a: the scene transition, the game view and the coordinate mappings are per
@@ -738,6 +742,11 @@ public:
     // an interval. Returns the milliseconds actually advanced (0 in windowed mode).
     int advance(int ms);
     int getSimulationTime() const { return simulation_time; }
+    // #839 - The simulation clock read this moment. simulation_time stands still during a frame,
+    // and the next frame's dt includes all of this one; whatever starts mid-frame and is measured
+    // against later frames (a timer's epoch) starts here, not at the frame's beginning. Headless it
+    // is simulation_time: only step()/advance() are time.
+    int liveSimulationTime() const;
     // Render the current state (the scene, or a transition) into `target` (null: the
     // backbuffer) in `view`; zero simulation time. Device thread only.
     // #732 S5a: `w`'s scene, through `w`'s context.
