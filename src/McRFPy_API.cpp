@@ -1445,8 +1445,11 @@ static PyObject* mcrfpy_module_create(PyObject* spec, PyModuleDef* def)
         return NULL;
     }
 
-    // Add version string (#164)
-    if (PyModule_AddStringConstant(m, "__version__", MCRFPY_VERSION) < 0) {
+    // Add version string (#164). It is the tail of the marker mcrf_project looks for in the
+    // binary (#718), so the two cannot differ. `used`: GCC otherwise keeps only the tail.
+    [[gnu::used]] static const char version_marker[] = MCRF_VERSION_MARKER MCRFPY_VERSION;
+    if (PyModule_AddStringConstant(m, "__version__",
+                                   version_marker + sizeof(MCRF_VERSION_MARKER) - 1) < 0) {
         return NULL;
     }
 

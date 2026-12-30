@@ -91,6 +91,7 @@ with tempfile.TemporaryDirectory() as tmp:
                        capture_output=True, text=True,
                        env=dict(os.environ, XDG_DATA_HOME=str(tmp / "nodata")))
     check(r.returncode == 0, "init works (%d)%s" % (r.returncode, "" if r.returncode == 0 else "\n" + r.stdout + r.stderr))
+    (game / "mcrf.toml").write_text("")   # no engine-version: these fakes have none (#718)
     project = Project(game)
     # A Windows install that the old code would have reached: never used from a source tree.
     data = tmp / "data"

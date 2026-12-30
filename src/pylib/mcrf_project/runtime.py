@@ -24,6 +24,7 @@ import zipfile
 from pathlib import Path
 
 from .errors import ProjectError
+from . import version as versions
 
 # Left out of the stdlib a package ships. (ensurepip stays: its bundled pip wheel is the pip
 # `mcrf_project deps` runs, #499.)
@@ -254,6 +255,17 @@ class Runtime:
     @property
     def is_running(self):
         return self.dir == Path(sys.executable).resolve().parent
+
+    @property
+    def version(self):
+        """The engine's version (#718), from the engine itself: the running one's
+        mcrfpy.__version__, else what is compiled into the binary, else (releases older than
+        that) the API manifest a release carries. None if none of them says: never a guess
+        from a directory name or a source tree, which may have moved on since the build."""
+        if self.is_running:
+            import mcrfpy
+            return mcrfpy.__version__
+        return versions.binary_version(self.exe) or versions.release_version(self.dir)
 
     @property
     def backend(self):

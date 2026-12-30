@@ -54,7 +54,8 @@ mcrogueface -m mcrf_project dist    # packages the game
 ```
 
 `deps` is the recipe above done for you (it replaces `.venv` if it is empty or its own, and refuses
-other directories). Console scripts in `.venv/bin` work. `dist` ships the venv's
+other directories). All three stop first if the engine does not satisfy `engine-version` in
+`mcrf.toml` ([README](../README.md#which-engine-a-project-needs)). Console scripts in `.venv/bin` work. `dist` ships the venv's
 `site-packages` as the package's `venv/lib/python3.X/site-packages`, never its `bin/`.
 
 ## Packaged games

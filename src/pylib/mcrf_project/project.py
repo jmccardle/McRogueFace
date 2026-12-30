@@ -26,6 +26,7 @@ from pathlib import Path
 from .errors import ProjectError
 from . import deps
 from . import runtime as rt
+from .version import Requirement
 
 # The engine font and its licence, which the SIL Open Font License requires to travel with
 # the font. These two lead DEFAULT_ASSETS; _require_engine_font checks them by name, not by
@@ -61,19 +62,25 @@ CONFIG_NAME = "mcrf.toml"
 # can't silently do nothing.
 CONFIG_KEYS = {
     "engine": str,             # directory of the engine to use (#500); prefer $MCROGUEFACE
-    "engine-version": str,     # which engine version to use, e.g. "0.3.3" (#500, #718)
+    "engine-version": str,     # the engine needed: "0.7.0" exactly, or ">=0.7.0" (#500, #718)
     "requirements": list,      # pip requirement strings, installed by `deps` (#499)
     "requirements-file": str,  # a pip requirements file, relative to the project (#499)
 }
 CONFIG_TEMPLATE = """# McRogueFace project settings. Every key is optional.
 #
-# Which engine runs and packages this project. Without these, mcrf_project uses
-# $MCROGUEFACE, else the engine running it (`make run` runs the one in .mcrf.mk); for
-# another platform's package, the newest engine of that platform under
-# ~/.local/share/mcrogueface/<version>/ (`info` says which). engine-version picks the
-# running engine if it is that version, else that install. Prefer the environment
-# variable to `engine`: a path here is a path on one machine.
-# engine-version = "0.3.3"
+# The engine this project needs. ">=0.7.0" is that version or newer; "0.7.0" is exactly that
+# version, and picks its install under ~/.local/share/mcrogueface/<version>/ if the engine
+# running mcrf_project is another. Every command stops if its engine does not satisfy this.
+# A project starts with the version that made it; lower it once you have tested an older one.
+# Order: 0.7.0-dev < 0.7.0-preview.1 < 0.7.0-rc.1 < 0.7.0. A -dev engine does not know how far
+# into its cycle it is: against ">=0.7.0-preview.1" 0.7.0-dev runs with a warning.
+engine-version = ">={engine_version}"
+#
+# Which engine runs and packages this project: $MCROGUEFACE, else the engine running
+# mcrf_project (`make run` runs the one in .mcrf.mk); for another platform's package, the
+# build for it in that engine's source tree, or the newest installed engine of that
+# platform (`info` says which). Prefer the environment variable to `engine`: a path here is a
+# path on one machine.
 # engine = "/path/to/engine"
 #
 # Third-party packages, installed into .venv/ by `mcrf_project deps` and shipped by `dist`.
@@ -176,6 +183,17 @@ class Project:
                                    "a list of strings" if kind is list else "a string"))
         return data
 
+    @property
+    def engine_requirement(self):
+        """What engine-version requires (version.Requirement), or None if it is not set."""
+        text = self.config.get("engine-version")
+        if text is None:
+            return None
+        try:
+            return Requirement(text)
+        except ProjectError as exc:
+            raise ProjectError("%s: %s" % (self.config_path, exc))
+
     def require(self):
         """Raise unless this is a game project."""
         if not (self.scripts / "game.py").is_file():
@@ -191,6 +209,18 @@ class Project:
                 or self.dir == engine.source_root):
             raise ProjectError("can't make a game project in the engine's own directory (%s)"
                                % self.dir)
+        # .mcrf.mk will name this engine, and the assets and stubs are its own. An exact pin
+        # is not checked: it picks another engine whichever one runs mcrf_project.
+        requirement = self.engine_requirement
+        if requirement is not None and requirement.minimum:
+            ok, note = requirement.satisfied_by(engine.version)
+            if not ok:
+                raise ProjectError("%s requires engine %s, but this is McRogueFace %s at %s%s; run "
+                                   "init with an engine that satisfies it, or change engine-version"
+                                   % (self.config_path, requirement, engine.version, engine.dir,
+                                      " (%s)" % note if note else ""))
+            if note:
+                log("WARNING: %s requires engine %s: %s" % (CONFIG_NAME, requirement, note))
         self.scripts.mkdir(parents=True, exist_ok=True)
         self.assets.mkdir(parents=True, exist_ok=True)
 
@@ -209,7 +239,7 @@ class Project:
 
         self._write_once(".gitignore", GITIGNORE, log)
         self._write_once("VERSION", "0.1.0\n", log)
-        self._write_once(CONFIG_NAME, CONFIG_TEMPLATE, log)
+        self._write_once(CONFIG_NAME, CONFIG_TEMPLATE.format(engine_version=engine.version), log)
 
         makefile = self.dir / "Makefile"
         existing = makefile.read_text() if makefile.exists() else None
