@@ -333,14 +333,18 @@ raises `KeyError`.
 
 ## 6. glTF models and animation
 
-`Model3D(path)` loads a glTF 2.0 file (`.glb` or `.gltf`). A missing or invalid file raises
-`RuntimeError`. Read `bounds` (`((min_x, min_y, min_z), (max_x, max_y, max_z))`, in the file's
+`Model3D(path)` loads a glTF 2.0 file (`.glb` or `.gltf`). A file that cannot be opened or
+parsed raises `RuntimeError`; one whose contents do not hold together raises `ValueError` naming
+the file and the part at fault: an accessor or an image that runs past its data, fewer normals
+than vertices, an index that names no vertex, a buffer with no data. So a damaged file, or one
+from a player's mod, is an exception to catch, never a crash. A fault in something the loader does
+not read (see below) does not stop the load. Read `bounds` (`((min_x, min_y, min_z), (max_x, max_y, max_z))`, in the file's
 units) to choose a scale.
 
 <!-- snippet: 524_3d_gltf region=load -->
 ```python
-# Model3D(path) loads a glTF 2.0 file (.glb or .gltf); a missing or bad file raises
-# RuntimeError. bounds is the model's box in its own units: check it to pick a scale.
+# Model3D(path) loads a glTF 2.0 file (.glb or .gltf); a missing file raises RuntimeError.
+# bounds is the model's box in its own units: check it to pick a scale.
 crystal = mcrfpy.Model3D("assets/models/crystal.glb")
 (lo, hi) = crystal.bounds
 height = hi[1] - lo[1]                          # 1.25 units, standing on y = 0
