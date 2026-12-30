@@ -76,6 +76,8 @@ bool PyTexture::check_sprite_size(int sprite_w, int sprite_h, mcrf::Vector2u ima
 // #144: a texture of rendered content (snapshot)
 std::shared_ptr<PyTexture> PyTexture::from_rendered(mcrf::Image pixels)
 {
+    // #856: a render target holds premultiplied colour; a texture's pixels are straight alpha.
+    pixels.unpremultiply();
     // Treat the entire image as a single sprite
     const auto size = pixels.size();
     return fromImageOrThrow(std::move(pixels), int(size.x), int(size.y), "<snapshot>");

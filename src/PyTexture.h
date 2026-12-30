@@ -63,7 +63,8 @@ public:
     PyTexture(const PyTexture&) = delete;
     PyTexture& operator=(const PyTexture&) = delete;
 
-    // #144: a texture of rendered content (Sprite(snapshot=)): `pixels`, one sprite of its size.
+    // #144: a texture of rendered content (Sprite(snapshot=)): `pixels` as read from a
+    // render target (premultiplied; kept as straight alpha, #856), one sprite of its size.
     static std::shared_ptr<PyTexture> from_rendered(mcrf::Image pixels);
 
     // A texture from an image (for LDtk flip-baked atlases and every factory).

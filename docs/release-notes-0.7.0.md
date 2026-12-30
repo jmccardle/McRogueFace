@@ -187,6 +187,10 @@ McRogueFace can now make desktop pets, overlays and tray utilities as well as ga
 - On the web, `vsync` no longer replaces `framerate_limit` pacing.
 - A web build picks up edited, added and removed scripts and assets (#855). `mcrf_project dist
   --platform web` run again after an edit packaged the previous version of the game.
+- `Sprite(snapshot=)` of anything translucent drew too dark: its texture now holds straight alpha,
+  so it looks like the Frame it was taken from (#856).
+- `mcrf_project init` saves the Makefile it replaces as `Makefile.old`, and the generated Makefile
+  says that `init` regenerates it; it said "safe to edit", and edits were lost (#858).
 - A slide transition right after a fade drew the outgoing scene with the fade's last alpha (half
   or wholly invisible).
 - A release caused by focus loss (a key held when the window, or on the web the canvas, lost

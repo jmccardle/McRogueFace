@@ -96,6 +96,21 @@ with tempfile.TemporaryDirectory() as tmp:
     rc, out = tool("init", cwd=old)
     check(rc == 0 and "3.14" not in (old / "Makefile").read_text(),
           "init replaces an mcrf-init.sh Makefile")
+    check("3.14" in (old / "Makefile.old").read_text(), "and keeps it as Makefile.old")
+
+    # #858: init regenerates its own Makefile, and what the user added is in Makefile.old.
+    generated = (game / "Makefile").read_text()
+    check("safe to edit" not in generated and "`mcrf_project init` regenerates this file" in generated,
+          "the Makefile says that init regenerates it")
+    check(not (game / "Makefile.old").exists(), "an unedited Makefile leaves no Makefile.old")
+    edited = generated + "\nmine:\n\techo mine\n"
+    (game / "Makefile").write_text(edited)
+    rc, out = tool("init", cwd=game)
+    check(rc == 0 and (game / "Makefile").read_text() == generated
+          and (game / "Makefile.old").read_text() == edited and "Makefile.old" in out,
+          "init over an edited Makefile saves it as Makefile.old and says so")
+    tool("init", cwd=game)
+    check((game / "Makefile.old").read_text() == edited, "another init does not touch Makefile.old")
     custom = tmp / "custom"
     (custom / "scripts").mkdir(parents=True)
     (custom / "Makefile").write_text("all:\n\techo mine\n")
